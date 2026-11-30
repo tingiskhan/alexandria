@@ -10,6 +10,10 @@ class ObjectStore(Protocol):
         """Every object key under `prefix`, mapped to its ETag. Folder markers are left out."""
         ...
 
+    def etag(self, key: str) -> str | None:
+        """The object's ETag, as `list_etags` gives it, or None when there is no such object."""
+        ...
+
     def read(self, key: str) -> bytes:
         """The object's bytes."""
         ...

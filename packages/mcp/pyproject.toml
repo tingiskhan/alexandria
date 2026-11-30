@@ -9,6 +9,8 @@ dependencies = [
     "alexandria-core",
     "alexandria-embed",
     "mcp>=2.3",
+    "pillow>=11",
+    "pypdfium2>=5.14",
     "pyyaml>=6.0.4",
     "typer>=0.27.3",
 ]

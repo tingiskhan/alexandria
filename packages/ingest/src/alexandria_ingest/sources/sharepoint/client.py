@@ -13,6 +13,7 @@ from azure.core.exceptions import ClientAuthenticationError
 from azure.identity import ClientSecretCredential
 
 from alexandria_ingest.sources.sharepoint.errors import GraphError, ResyncRequiredError
+from alexandria_ingest.sources.sharepoint.items import file_hash
 from alexandria_ingest.sources.sharepoint.protocols import Credential
 from alexandria_ingest.sources.sharepoint.settings import SharePointSettings
 
@@ -44,6 +45,14 @@ class GraphHttpClient:
         """The content of the file at `path`. Graph redirects to a pre-authenticated download URL."""
         return self._get(f"{GRAPH_URL}/drives/{self.drive_id()}/root:{quote(path)}:/content").content
 
+    def file_hash(self, path: str) -> str | None:
+        """The hash of the file at `path`, as the delta feed gives it, or None when there is no file there."""
+        response = self._send(f"{GRAPH_URL}/drives/{self.drive_id()}/root:{quote(path)}?$select=file,cTag")
+        if response.status_code == httpx.codes.NOT_FOUND:
+            return None
+        item: dict[str, Any] = self._checked(response).json()
+        return file_hash(item) if "file" in item else None
+
     def drive_id(self) -> str:
         """The configured drive id, or that of the library named `library` in `site`."""
         if self._drive_id is None:
@@ -65,6 +74,10 @@ class GraphHttpClient:
         return sorted((drive["name"], drive["id"]) for drive in drives["value"])
 
     def _get(self, url: str) -> httpx.Response:
+        """GET with the access token, retrying throttled requests; an error response raises."""
+        return self._checked(self._send(url))
+
+    def _send(self, url: str) -> httpx.Response:
         """GET with the access token, retrying throttled requests after the delay Graph asks for."""
         attempt = 1
         while True:
@@ -75,11 +88,16 @@ class GraphHttpClient:
                 time.sleep(delay)
                 attempt += 1
                 continue
-            if response.status_code == httpx.codes.GONE:
-                raise ResyncRequiredError(_error_message(response))
-            if response.is_error:
-                raise GraphError(_error_message(response))
             return response
+
+    @staticmethod
+    def _checked(response: httpx.Response) -> httpx.Response:
+        """The response, unless it is an error: an expired delta link raises ResyncRequiredError, others GraphError."""
+        if response.status_code == httpx.codes.GONE:
+            raise ResyncRequiredError(_error_message(response))
+        if response.is_error:
+            raise GraphError(_error_message(response))
+        return response
 
     def _access_token(self) -> str:
         """An app-only access token for Graph. A rejected sign-in becomes a GraphError, like a failed request."""

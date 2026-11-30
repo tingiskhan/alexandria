@@ -32,6 +32,10 @@ class S3Source:
         ]
         return changes, json.dumps(current, sort_keys=True)
 
+    def current_hash(self, file_id: str) -> str | None:
+        """The object's ETag, or None when it no longer exists; `file_id` is its key."""
+        return self._objects.etag(file_id)
+
     def download(self, file_id: str) -> bytes:
         """The object's bytes; `file_id` is its key."""
         return self._objects.read(file_id)

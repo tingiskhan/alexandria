@@ -80,7 +80,7 @@ The cursor is stored under the source's name plus the sorted list of formats to 
 
 ### Sources
 
-A source implements `FileSource`: `changes(cursor)` returns the changed files and a new cursor, and `download(file_id)` returns a file's bytes. A source has two jobs: report every deletion, and give each file a hash that changes when its content does.
+A source implements `FileSource`: `changes(cursor)` returns the changed files and a new cursor, and `download(file_id)` returns a file's bytes. A source has two jobs: report every deletion, and give each file a hash that changes when its content does. The same classes implement `OriginalFiles` (`current_hash(file_id)` and `download`), which the MCP server uses to render pages as images from the original file, after checking that the hash still matches the one stored at ingestion.
 
 - **S3** (`S3Source`) has no change feed, so each sync lists the prefix and compares it with the previous listing, which is the cursor (`{key: etag}` as JSON). Works with AWS, RustFS, MinIO and anything else that speaks S3, using path-style addressing.
 - **Dropbox** (`DropboxSource`) uses Dropbox's own cursor (`files/list_folder/continue`). If Dropbox resets the cursor, it falls back to a full listing, and content hashes keep unchanged files from being processed again. Files are keyed by `path_lower`, because deletions only carry a path. Authentication uses an offline refresh token from a one-off PKCE flow (`alexandria-ingest auth`), with no app secret.

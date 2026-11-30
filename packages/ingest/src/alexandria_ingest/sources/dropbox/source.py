@@ -54,6 +54,16 @@ class DropboxSource:
         cursor_out: str = result.cursor
         return changes, cursor_out
 
+    def current_hash(self, file_id: str) -> str | None:
+        """The file's content hash, or None when it no longer exists; `file_id` is its path_lower."""
+        try:
+            metadata = self._client.files_get_metadata(file_id)
+        except ApiError as error:
+            if error.error.is_path() and error.error.get_path().is_not_found():
+                return None
+            raise
+        return metadata.content_hash if isinstance(metadata, FileMetadata) else None
+
     def download(self, file_id: str) -> bytes:
         """The file's bytes; `file_id` is its path_lower."""
         _, response = self._client.files_download(file_id)

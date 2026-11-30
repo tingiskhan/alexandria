@@ -85,7 +85,7 @@ The settings each source needs are listed in the [root README](../../README.md#c
    - `settings.py`: a `<Name>Settings(BaseSettings)` class, with `model_config = settings_config("ALEXANDRIA_<NAME>_")`;
    - `protocols.py`: the small Protocol the source needs from the vendor SDK or API, so tests can pass a fake (see `DropboxClient`, `ObjectStore` and `GraphClient`);
    - `client.py`: the real implementation of that Protocol, and a factory that builds it from the settings;
-   - `source.py`: the source class, with `changes(cursor) -> (changes, new_cursor)` and `download(file_id) -> bytes`;
+   - `source.py`: the source class, with `changes(cursor) -> (changes, new_cursor)`, `download(file_id) -> bytes`, and `current_hash(file_id) -> str | None` (the hash `changes` would report now, or None when the file is gone; the MCP server's page images use it with `download`, as `OriginalFiles`);
    - `__init__.py`: re-exports of the public names.
 
    Anything else gets its own module too, like SharePoint's `errors.py` and `items.py` (the id → path map).

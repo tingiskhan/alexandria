@@ -19,6 +19,14 @@ class Item:
     hash: str  # files only
 
 
+def file_hash(item: dict[str, Any]) -> str:
+    """A file item's content hash, as the delta feed and `GraphClient.file_hash` report it.
+
+    Its quickXorHash, which SharePoint and OneDrive for Business provide, else its cTag, which changes with the content.
+    """
+    return str(item["file"].get("hashes", {}).get("quickXorHash") or item.get("cTag", ""))
+
+
 def apply_entry(items: dict[str, Item], entry: dict[str, Any]) -> None:
     """Record one delta entry: deleted items go, the root and folders are kept for paths, files with their hash."""
     item_id = entry["id"]
@@ -28,9 +36,7 @@ def apply_entry(items: dict[str, Item], entry: dict[str, Any]) -> None:
     elif "root" in entry or "folder" in entry:
         items[item_id] = Item(parent, entry.get("name", ""), folder=True, hash="")
     elif "file" in entry:
-        # quickXorHash is the content hash SharePoint and OneDrive for Business provide; cTag changes with content.
-        content_hash = entry["file"].get("hashes", {}).get("quickXorHash") or entry.get("cTag", "")
-        items[item_id] = Item(parent, entry["name"], folder=False, hash=content_hash)
+        items[item_id] = Item(parent, entry["name"], folder=False, hash=file_hash(entry))
     else:
         items.pop(item_id, None)  # packages, such as OneNote notebooks, aren't files
 

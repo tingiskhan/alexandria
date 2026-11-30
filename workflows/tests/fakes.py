@@ -151,6 +151,9 @@ class InMemoryStore:
     def get_pages(self, document_id: int, first: int, last: int) -> list[Page]:
         return [p for s in self._ok() if s.id == document_id for p in s.doc.pages if first <= p.number <= last]
 
+    def get_document(self, document_id: int) -> DocumentSummary | None:
+        return next((d for d in self.list_documents() if d.id == document_id), None)
+
     def list_documents(self, filters: DocumentFilter | None = None) -> list[DocumentSummary]:
         if filters is not None:
             raise NotImplementedError  # nothing in ingest filters the list

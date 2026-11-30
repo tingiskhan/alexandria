@@ -4,7 +4,14 @@ from typing import Any
 import dropbox
 import pytest
 from dropbox.exceptions import ApiError
-from dropbox.files import DeletedMetadata, FileMetadata, FolderMetadata, ListFolderContinueError
+from dropbox.files import (
+    DeletedMetadata,
+    FileMetadata,
+    FolderMetadata,
+    GetMetadataError,
+    ListFolderContinueError,
+    LookupError,  # noqa: A004 - Dropbox's error type, not the builtin
+)
 from pydantic import SecretStr, ValidationError
 
 from alexandria_core.models import FileChange
@@ -30,6 +37,7 @@ class FakeDropboxClient:
     listing: list[Result] = field(default_factory=list)
     continued: dict[str, Result] = field(default_factory=dict)
     reset_cursors: set[str] = field(default_factory=set)
+    metadata: dict[str, Any] = field(default_factory=dict)  # path_lower -> files_get_metadata's answer
     calls: list[str] = field(default_factory=list)
 
     def files_list_folder(self, path: str, *, recursive: bool) -> Any:
@@ -41,6 +49,11 @@ class FakeDropboxClient:
         if cursor in self.reset_cursors:
             raise ApiError("req", ListFolderContinueError.reset, None, None)
         return self.continued[cursor]
+
+    def files_get_metadata(self, path: str) -> Any:
+        if path not in self.metadata:
+            raise ApiError("req", GetMetadataError.path(LookupError.not_found), None, None)
+        return self.metadata[path]
 
     def files_download(self, path: str) -> Any:
         return object(), Response(content=f"bytes of {path}".encode())
@@ -104,6 +117,25 @@ def test_other_api_errors_propagate() -> None:
 
 def test_download_returns_content() -> None:
     assert DropboxSource(FakeDropboxClient(), "").download("/a.pdf") == b"bytes of /a.pdf"
+
+
+def test_current_hash_is_the_content_hash_or_none_when_gone() -> None:
+    folder = FolderMetadata(name="papers", path_lower="/papers", path_display="/papers", id="id:1")
+    client = FakeDropboxClient(metadata={"/a.pdf": file("/a.pdf", H2), "/papers": folder})
+    source = DropboxSource(client, "")
+
+    assert source.current_hash("/a.pdf") == H2
+    assert source.current_hash("/gone.pdf") is None
+    assert source.current_hash("/papers") is None  # a folder now stands where the file was
+
+
+def test_current_hash_propagates_other_api_errors() -> None:
+    class Failing(FakeDropboxClient):
+        def files_get_metadata(self, path: str) -> Any:
+            raise ApiError("req", GetMetadataError.path(LookupError.restricted_content), None, None)
+
+    with pytest.raises(ApiError):
+        DropboxSource(Failing(), "").current_hash("/a.pdf")
 
 
 def test_settings_require_app_key_and_refresh_token(monkeypatch: pytest.MonkeyPatch) -> None:
