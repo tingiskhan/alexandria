@@ -34,6 +34,9 @@ class FakeStore:
     def get_pages(self, document_id: int, first: int, last: int) -> list[Page]:
         return [p for p in self.pages.get(document_id, []) if first <= p.number <= last]
 
+    def get_document(self, document_id: int) -> DocumentSummary | None:
+        return next((d for d in self.documents if d.id == document_id), None)
+
     def list_documents(self, filters: DocumentFilter | None = None) -> list[DocumentSummary]:
         self.listed.append(filters)
         return self.documents
@@ -101,3 +104,19 @@ class AnsweringStore(FakeStore):
     def search(self, query: SearchQuery) -> list[SearchHit]:
         self.queries.append(query)
         return self.answers.get(query.text, [])[: query.limit]
+
+
+@dataclass
+class FakeOriginals:
+    """OriginalFiles over `files` (source id -> content) and `hashes` (source id -> current hash); counts downloads."""
+
+    files: dict[str, bytes] = field(default_factory=dict)
+    hashes: dict[str, str] = field(default_factory=dict)
+    downloads: list[str] = field(default_factory=list)
+
+    def current_hash(self, file_id: str) -> str | None:
+        return self.hashes.get(file_id)
+
+    def download(self, file_id: str) -> bytes:
+        self.downloads.append(file_id)
+        return self.files[file_id]

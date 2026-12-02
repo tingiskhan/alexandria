@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -7,9 +8,13 @@ from sqlalchemy import Engine
 from starlette.testclient import TestClient
 
 from alexandria_core.db import EMBEDDING_DIMENSION
+from alexandria_ingest import sources
 from alexandria_mcp import main as module
 from alexandria_mcp.main import Transport, main, run
+from alexandria_mcp.page_images import PageImages
 from alexandria_mcp.settings import McpSettings
+
+from .fakes import FakeOriginals
 
 
 @dataclass
@@ -18,6 +23,7 @@ class FakeServer:
     embedder: Any
     reranker: Any = None
     rerank_candidates: int | None = None
+    page_images: Any = None
     transport: str | None = None
     options: dict[str, Any] | None = None
 
@@ -54,12 +60,15 @@ def schema_steps(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Engine]]:
 def servers(monkeypatch: pytest.MonkeyPatch, schema_steps: list[tuple[str, Engine]]) -> list[FakeServer]:
     monkeypatch.setenv("ALEXANDRIA_DATABASE_URL", "postgresql+psycopg://user:secret@db/alexandria")
     monkeypatch.delenv("ALEXANDRIA_RERANK_MODEL", raising=False)
+    monkeypatch.delenv("ALEXANDRIA_MCP_PAGE_IMAGES", raising=False)
     monkeypatch.setattr(module, "SentenceTransformerEmbedder", FakeEmbedder)
     monkeypatch.setattr(module, "CrossEncoderReranker", FakeReranker)
     built: list[FakeServer] = []
 
-    def build_server(store: Any, embedder: Any, reranker: Any, rerank_candidates: int) -> FakeServer:
-        built.append(FakeServer(store, embedder, reranker, rerank_candidates))
+    def build_server(
+        store: Any, embedder: Any, reranker: Any, rerank_candidates: int, page_images: Any = None
+    ) -> FakeServer:
+        built.append(FakeServer(store, embedder, reranker, rerank_candidates, page_images))
         return built[-1]
 
     monkeypatch.setattr(module, "build_server", build_server)
@@ -105,6 +114,31 @@ def test_a_rerank_model_turns_reranking_on(servers: list[FakeServer], monkeypatc
     assert (server.reranker.model_name, server.reranker.revision) == ("BAAI/bge-reranker-v2-m3", None)
     assert server.reranker.device == server.embedder.device == "cpu"
     assert server.rerank_candidates == 30
+
+
+def test_page_images_are_off_by_default(servers: list[FakeServer]) -> None:
+    main()
+
+    assert servers[0].page_images is None
+
+
+def test_page_images_render_from_the_configured_source(
+    servers: list[FakeServer], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    originals = FakeOriginals()
+    monkeypatch.setattr(sources, "make_original_files", lambda: originals)
+    monkeypatch.setenv("ALEXANDRIA_MCP_PAGE_IMAGES", "true")
+    monkeypatch.setenv("ALEXANDRIA_MCP_PAGE_CACHE_DIR", str(tmp_path / "originals"))
+    monkeypatch.setenv("ALEXANDRIA_MCP_PAGE_CACHE_MAX_BYTES", "1000")
+
+    main()
+
+    [server] = servers
+    assert isinstance(server.page_images, PageImages)
+    assert server.page_images._originals is originals
+    assert server.page_images._store is server.store
+    assert server.page_images._cache._directory == tmp_path / "originals"
+    assert server.page_images._cache._max_bytes == 1000
 
 
 def test_http_listens_where_the_settings_say(servers: list[FakeServer], monkeypatch: pytest.MonkeyPatch) -> None:

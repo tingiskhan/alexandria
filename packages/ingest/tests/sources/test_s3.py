@@ -5,11 +5,14 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
+from botocore.stub import Stubber
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import HttpWaitStrategy
 
 from alexandria_core.models import FileChange
 from alexandria_ingest.sources.s3 import S3Settings, S3Source, make_s3_bucket
+from alexandria_ingest.sources.s3.client import Boto3Bucket
 
 
 @dataclass
@@ -21,8 +24,42 @@ class FakeObjectStore:
         self.listed.append(prefix)
         return {k: e for k, e in self.objects.items() if k.startswith(prefix)}
 
+    def etag(self, key: str) -> str | None:
+        return self.objects.get(key)
+
     def read(self, key: str) -> bytes:
         return f"bytes of {key}".encode()
+
+
+def test_current_hash_is_the_etag_or_none_when_gone() -> None:
+    source = S3Source(FakeObjectStore({"papers/a.pdf": "e1"}), "papers/")
+
+    assert source.current_hash("papers/a.pdf") == "e1"
+    assert source.current_hash("papers/gone.pdf") is None
+
+
+def stubbed_bucket() -> tuple[Boto3Bucket, Stubber]:
+    client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="k", aws_secret_access_key="s")  # noqa: S106 - never sent
+    return Boto3Bucket(client, "pdfs"), Stubber(client)
+
+
+def test_etag_heads_the_object_and_unquotes_the_etag() -> None:
+    bucket, stubber = stubbed_bucket()
+    stubber.add_response("head_object", {"ETag": '"e1"'}, {"Bucket": "pdfs", "Key": "papers/a.pdf"})
+
+    with stubber:
+        assert bucket.etag("papers/a.pdf") == "e1"
+
+
+def test_etag_is_none_for_a_missing_object_and_raises_otherwise() -> None:
+    bucket, stubber = stubbed_bucket()
+    stubber.add_client_error("head_object", service_error_code="404", http_status_code=404)
+    stubber.add_client_error("head_object", service_error_code="403", http_status_code=403)
+
+    with stubber:
+        assert bucket.etag("papers/gone.pdf") is None
+        with pytest.raises(ClientError):
+            bucket.etag("papers/secret.pdf")
 
 
 def test_first_run_reports_every_file_under_the_prefix() -> None:
@@ -97,6 +134,8 @@ def test_against_rustfs(rustfs: S3Settings) -> None:
     changes, cursor = source.changes(None)
     assert [(c.source_id, c.deleted) for c in changes] == [("papers/a b.pdf", False)]
     assert source.download("papers/a b.pdf") == b"%PDF-1"
+    assert source.current_hash("papers/a b.pdf") == changes[0].content_hash
+    assert source.current_hash("papers/missing.pdf") is None
 
     client.put_object(Bucket="pdfs", Key="papers/a b.pdf", Body=b"%PDF-2")
     client.put_object(Bucket="pdfs", Key="papers/c.pdf", Body=b"%PDF-3")

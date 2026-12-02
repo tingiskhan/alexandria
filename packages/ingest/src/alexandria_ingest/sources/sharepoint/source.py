@@ -53,6 +53,10 @@ class SharePointSource:
         items = {item_id: list(astuple(item)) for item_id, item in current.items() if reachable[item_id] is not None}
         return [*deletions, *updates], json.dumps({"delta": link, "items": items}, sort_keys=True)
 
+    def current_hash(self, file_id: str) -> str | None:
+        """The file's hash, or None when it no longer exists; `file_id` is its lower-cased path."""
+        return self._client.file_hash(file_id)
+
     def download(self, file_id: str) -> bytes:
         """The file's bytes; `file_id` is its lower-cased path, which Graph matches case-insensitively."""
         return self._client.download(file_id)

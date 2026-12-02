@@ -60,12 +60,16 @@ class FakeGraph:
     pages: dict[str | None, dict[str, Any]] = field(default_factory=dict)
     expired: set[str] = field(default_factory=set)
     links: list[str | None] = field(default_factory=list)
+    hashes: dict[str, str] = field(default_factory=dict)  # path -> file_hash's answer
 
     def delta_page(self, link: str | None) -> dict[str, Any]:
         self.links.append(link)
         if link in self.expired:
             raise ResyncRequiredError("HTTP 410 resyncRequired: the delta token has expired")
         return self.pages[link]
+
+    def file_hash(self, path: str) -> str | None:
+        return self.hashes.get(path)
 
     def download(self, path: str) -> bytes:
         return f"bytes of {path}".encode()
@@ -226,6 +230,13 @@ def test_download_passes_the_path() -> None:
     source = SharePointSource(FakeGraph(), "")
 
     assert source.download("/finance/q3 report.pdf") == b"bytes of /finance/q3 report.pdf"
+
+
+def test_current_hash_asks_graph_for_the_path() -> None:
+    source = SharePointSource(FakeGraph(hashes={"/finance/a.pdf": "q2"}), "")
+
+    assert source.current_hash("/finance/a.pdf") == "q2"
+    assert source.current_hash("/finance/gone.pdf") is None
 
 
 # --- Settings -----------------------------------------------------------------------------------------------
@@ -393,6 +404,31 @@ def test_download_quotes_the_path_and_follows_the_redirect_without_the_token() -
     graph = GraphHttpClient(http, FakeCredential(), settings(drive_id="drive-1"))
 
     assert graph.download("/q3 report #50%.pdf") == b"%PDF"
+
+
+ITEM = "/drives/drive-1/root:/q3%20report.pdf?$select=file,cTag"
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (httpx.Response(200, json={"file": {"hashes": {"quickXorHash": "q1"}}, "cTag": "c1"}), "q1"),
+        (httpx.Response(200, json={"file": {}, "cTag": "c1"}), "c1"),  # no quickXorHash: the cTag, as in delta
+        (httpx.Response(200, json={"folder": {}, "cTag": "c1"}), None),  # a folder, not a file
+        (httpx.Response(404, json={"error": {"code": "itemNotFound", "message": "gone"}}), None),
+    ],
+)
+def test_file_hash_reads_the_item(response: httpx.Response, expected: str | None) -> None:
+    graph = client(FakeGraphServer(routes={ITEM: [response]}), drive_id="drive-1")
+
+    assert graph.file_hash("/q3 report.pdf") == expected
+
+
+def test_file_hash_raises_on_other_errors() -> None:
+    response = httpx.Response(403, json={"error": {"code": "accessDenied", "message": "Access denied"}})
+
+    with pytest.raises(GraphError, match="Access denied"):
+        client(FakeGraphServer(routes={ITEM: [response]}), drive_id="drive-1").file_hash("/q3 report.pdf")
 
 
 def test_the_real_client_signs_in_with_the_app_secret_and_follows_redirects() -> None:

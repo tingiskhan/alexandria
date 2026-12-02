@@ -31,6 +31,21 @@ class FileSource(Protocol):
         ...
 
 
+class OriginalFiles(Protocol):
+    """Reads one file from a source on demand, so a stored document's pages can be shown as images. Read-only.
+
+    The three sources (S3, Dropbox, SharePoint) implement it next to `FileSource`.
+    """
+
+    def current_hash(self, file_id: str) -> str | None:
+        """The file's hash as `FileSource.changes` reports it, or None when the file no longer exists."""
+        ...
+
+    def download(self, file_id: str) -> bytes:
+        """Return the content of the file whose `FileChange.source_id` is `file_id`."""
+        ...
+
+
 class Extractor(Protocol):
     """Turns a document (PDF, Word, HTML, …) into per-page Markdown."""
 
@@ -123,6 +138,10 @@ class DocumentStore(Protocol):
 
     def get_pages(self, document_id: int, first: int, last: int) -> list[Page]:
         """Return the stored pages `first` to `last` (inclusive) of a document; missing pages are left out."""
+        ...
+
+    def get_document(self, document_id: int) -> DocumentSummary | None:
+        """Return a successfully ingested document by id, or None."""
         ...
 
     def list_documents(self, filters: DocumentFilter | None = None) -> list[DocumentSummary]:

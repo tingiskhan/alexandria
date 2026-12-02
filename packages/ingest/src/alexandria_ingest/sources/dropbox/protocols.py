@@ -14,6 +14,10 @@ class DropboxClient(Protocol):
         """Continue a listing from a cursor; returns a `ListFolderResult`."""
         ...
 
+    def files_get_metadata(self, path: str) -> Any:
+        """A file's or folder's metadata; returns `FileMetadata`, `FolderMetadata` or `DeletedMetadata`."""
+        ...
+
     def files_download(self, path: str) -> Any:
         """Download a file; returns `(FileMetadata, requests.Response)`."""
         ...

@@ -90,6 +90,18 @@ def test_source_kind_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
         sources.make_source()
 
 
+def test_make_original_files_builds_the_configured_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "s3")
+    monkeypatch.setenv("ALEXANDRIA_S3_BUCKET", "pdfs")
+    objects = FakeObjectStore({"papers/a.pdf": "e1"})
+    monkeypatch.setattr(sources, "make_s3_bucket", lambda _settings: objects)
+
+    originals = sources.make_original_files()
+
+    assert originals.current_hash("papers/a.pdf") == "e1"
+    assert originals.download("papers/a.pdf") == b"bytes of papers/a.pdf"
+
+
 def test_check_source_shortens_long_lists(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "s3")
     objects = FakeObjectStore({f"papers/{n:02}.pdf": "e" for n in range(12)})

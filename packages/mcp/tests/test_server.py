@@ -1,15 +1,21 @@
+import base64
+import io
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+import pypdfium2 as pdfium
 import pytest
+from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, ImageContent, TextContent
 
 from alexandria_core.models import DocumentFilter, DocumentMetadata, DocumentSummary, Page, SearchHit
+from alexandria_mcp.page_images import OriginalCache, PageImages
 from alexandria_mcp.server import MAX_OUTPUT_CHARS, build_server
 
-from .fakes import FakeEmbedder, FakeReranker, FakeStore
+from .fakes import FakeEmbedder, FakeOriginals, FakeReranker, FakeStore
 
 pytestmark = pytest.mark.anyio
 
@@ -234,10 +240,70 @@ async def test_get_pages_rejects_bad_ranges(first: int, last: int, message: str)
 
 
 async def test_tools_are_registered_read_only() -> None:
-    tools = await build_server(FakeStore(), FakeEmbedder()).list_tools()
+    server = build_server(FakeStore(), FakeEmbedder())
+    tools = await server.list_tools()
 
-    assert {t.name for t in tools} == {"search", "list_documents", "get_pages"}
+    assert {t.name for t in tools} == {"search", "list_documents", "get_pages"}  # no page images by default
     assert all(t.annotations and t.annotations.read_only_hint for t in tools)
+    assert "get_page_images" not in (server.instructions or "")
+
+
+def page_images_server(tmp_path: Path, current_hash: str = "h") -> tuple[MCPServer, FakeOriginals]:
+    document = summary(12, "/Reports/Q3.pdf")  # content_hash "h", 3 pages
+    pdf = pdfium.PdfDocument.new()
+    for _ in range(3):
+        pdf.new_page(595, 842)
+    buffer = io.BytesIO()
+    pdf.save(buffer)
+    originals = FakeOriginals(files={document.source_id: buffer.getvalue()}, hashes={document.source_id: current_hash})
+    store = FakeStore(documents=[document])
+    renderer = PageImages(store, originals, OriginalCache(tmp_path, 10_000_000))
+    return build_server(store, FakeEmbedder(), page_images=renderer), originals
+
+
+async def test_get_page_images_returns_a_header_and_an_image_per_page(tmp_path: Path) -> None:
+    server, _ = page_images_server(tmp_path)
+
+    result = await server.call_tool("get_page_images", {"document_id": 12, "first_page": 2, "last_page": 3})
+
+    assert isinstance(result, CallToolResult)
+    header_2, image_2, header_3, image_3 = result.content
+    assert isinstance(header_2, TextContent)
+    assert isinstance(header_3, TextContent)
+    assert (header_2.text, header_3.text) == ("[doc 12] — p. 2", "[doc 12] — p. 3")
+    assert isinstance(image_2, ImageContent)
+    assert isinstance(image_3, ImageContent)
+    assert image_2.mime_type == "image/png"
+    assert base64.b64decode(image_2.data).startswith(b"\x89PNG")
+
+
+async def test_get_page_images_is_registered_read_only_and_mentioned(tmp_path: Path) -> None:
+    server, _ = page_images_server(tmp_path)
+
+    [tool] = [t for t in await server.list_tools() if t.name == "get_page_images"]
+
+    assert tool.annotations
+    assert tool.annotations.read_only_hint
+    assert "get_page_images" in (server.instructions or "")
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "message"),
+    [(1, 6, "At most 5 pages"), (3, 2, "greater than or equal to first_page"), (2, 4, "has 3 pages")],
+)
+async def test_get_page_images_rejects_bad_ranges(tmp_path: Path, first: int, last: int, message: str) -> None:
+    server, _ = page_images_server(tmp_path)
+
+    with pytest.raises(ToolError, match=message):
+        await server.call_tool("get_page_images", {"document_id": 12, "first_page": first, "last_page": last})
+
+
+async def test_get_page_images_reports_a_changed_source_file(tmp_path: Path) -> None:
+    server, originals = page_images_server(tmp_path, current_hash="newer")
+
+    with pytest.raises(ToolError, match="changed in the source since it was ingested"):
+        await server.call_tool("get_page_images", {"document_id": 12, "first_page": 1, "last_page": 1})
+    assert originals.downloads == []
 
 
 def paper(authors: tuple[str, ...] = (), year: int | None = None) -> DocumentMetadata:

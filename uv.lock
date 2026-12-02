@@ -231,6 +231,8 @@ dependencies = [
     { name = "alexandria-core" },
     { name = "alexandria-embed" },
     { name = "mcp" },
+    { name = "pillow" },
+    { name = "pypdfium2" },
     { name = "pyyaml" },
     { name = "typer" },
 ]
@@ -240,6 +242,8 @@ requires-dist = [
     { name = "alexandria-core", editable = "packages/core" },
     { name = "alexandria-embed", editable = "packages/embed" },
     { name = "mcp", specifier = ">=2.3" },
+    { name = "pillow", specifier = ">=11" },
+    { name = "pypdfium2", specifier = ">=5.14" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "typer", specifier = ">=0.27.3" },
 ]

@@ -20,6 +20,10 @@ class GraphClient(Protocol):
         """One page of the drive's delta feed: from the start when `link` is None, else from a next or delta link."""
         ...
 
+    def file_hash(self, path: str) -> str | None:
+        """The hash of the file at `path`, as the delta feed gives it, or None when there is no file there."""
+        ...
+
     def download(self, path: str) -> bytes:
         """The content of the file at `path` (from the drive root, starting with "/")."""
         ...

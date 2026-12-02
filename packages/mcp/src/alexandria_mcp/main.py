@@ -7,11 +7,13 @@ import typer
 
 from alexandria_core.db import EMBEDDING_DIMENSION, make_engine, wait_for_database
 from alexandria_core.migrate import migrate
+from alexandria_core.protocols import DocumentStore
 from alexandria_core.settings import DatabaseSettings
 from alexandria_core.store import PgStore
 from alexandria_embed.embedder import SentenceTransformerEmbedder
 from alexandria_embed.reranker import CrossEncoderReranker
 from alexandria_embed.settings import EmbeddingSettings, RerankSettings
+from alexandria_mcp.page_images import OriginalCache, PageImages
 from alexandria_mcp.retrieval import Retrieval
 from alexandria_mcp.server import build_server
 from alexandria_mcp.settings import McpSettings
@@ -49,11 +51,28 @@ def build_retrieval() -> Retrieval:
     return Retrieval(PgStore(engine), embedder, reranker, rerank.candidates)
 
 
+def build_page_images(store: DocumentStore, settings: McpSettings) -> PageImages | None:
+    """The page renderer when ALEXANDRIA_MCP_PAGE_IMAGES is on, over the source in ALEXANDRIA_SOURCE_*; else None."""
+    if not settings.page_images:
+        return None
+    # Imported here: the sources live in alexandria-ingest, which only page images need.
+    from alexandria_ingest.sources import make_original_files  # noqa: PLC0415
+
+    cache = OriginalCache(settings.page_cache_dir, settings.page_cache_max_bytes)
+    return PageImages(store, make_original_files(), cache)
+
+
 def main(transport: Annotated[Transport, typer.Option(help="How clients connect.")] = Transport.STDIO) -> None:
     """Run the read-only Alexandria MCP server."""
     mcp = McpSettings()
     retrieval = build_retrieval()
-    server = build_server(retrieval.store, retrieval.embedder, retrieval.reranker, retrieval.rerank_candidates)
+    server = build_server(
+        retrieval.store,
+        retrieval.embedder,
+        retrieval.reranker,
+        retrieval.rerank_candidates,
+        build_page_images(retrieval.store, mcp),
+    )
     if transport is Transport.HTTP:
         server.run(transport=transport.value, host=mcp.host, port=mcp.port, transport_security=mcp.transport_security())
     else:

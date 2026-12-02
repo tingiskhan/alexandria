@@ -2,17 +2,19 @@
 
 from typing import Annotated
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from alexandria_core.models import DocType, DocumentFilter, DocumentMetadata, DocumentSummary, SearchHit
 from alexandria_core.protocols import DocumentStore, Embedder, Reranker
+from alexandria_mcp.page_images import PageImageError, PageImages
 from alexandria_mcp.retrieval import RERANK_CANDIDATES, Retrieval
 
 MAX_RESULTS = 50
 MAX_PAGES = 20
+MAX_IMAGE_PAGES = 5
 MAX_LISTED = 500
 MAX_OUTPUT_CHARS = 40_000
 MAX_AUTHORS = 3  # more are cited as "First Author et al."
@@ -22,7 +24,13 @@ Alexandria searches a private library of documents (reports, papers, invoices, m
 Use `search` to find passages (optionally within a folder, document type or range of years), `get_pages`
 to read the full pages around a hit, and `list_documents` to see what is in the library. Always cite the
 document (title, and authors and year where shown) and page numbers in your answers. A transcript's pages
-are blocks of time, each starting with its time range (`[00:15:00–00:20:00]`); cite that time range."""
+are blocks of time, each starting with its time range (`[00:15:00–00:20:00]`); cite that time range.
+When a question needs complete coverage of a set of documents (comparing or summarising all of them), list
+them and read each one with `get_pages` instead of relying on `search`, which only returns the best matches."""
+
+PAGE_IMAGES_INSTRUCTIONS = """
+Text extraction loses figures and charts: use `get_page_images` to look at a page of a PDF or image when its
+figures matter."""
 
 
 def build_server(
@@ -30,20 +38,23 @@ def build_server(
     embedder: Embedder,
     reranker: Reranker | None = None,
     rerank_candidates: int = RERANK_CANDIDATES,
+    page_images: PageImages | None = None,
 ) -> MCPServer:
-    """Build the server with its three read-only tools. Tests pass fakes; `main` passes the real store.
+    """Build the server with its read-only tools. Tests pass fakes; `main` passes the real store.
 
     Args:
         store: Where documents are searched and read.
         embedder: Embeds search queries; must be the model that embedded the chunks.
         reranker: Reorders search candidates when given. None keeps the hybrid-search (RRF) order.
         rerank_candidates: How many hybrid-search hits the reranker scores, or the requested limit if larger.
+        page_images: Renders pages from the source's original files; adds the `get_page_images` tool when given.
 
     Returns:
         The server, ready to run.
     """
     retrieval = Retrieval(store, embedder, reranker, rerank_candidates)
-    server: MCPServer = MCPServer(name="alexandria", instructions=INSTRUCTIONS)
+    instructions = INSTRUCTIONS + (PAGE_IMAGES_INSTRUCTIONS if page_images is not None else "")
+    server: MCPServer = MCPServer(name="alexandria", instructions=instructions)
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
     @server.tool(annotations=read_only)
@@ -138,6 +149,37 @@ def build_server(
         if not pages:
             return f"No pages {first_page}–{last_page} found for document {document_id}."
         return _cap("\n\n".join(f"[doc {document_id}] — p. {p.number}\n\n{p.markdown}" for p in pages))
+
+    if page_images is not None:
+        renderer = page_images
+
+        @server.tool(annotations=read_only)
+        def get_page_images(
+            document_id: int,
+            first_page: Annotated[int, Field(ge=1)],
+            last_page: Annotated[int, Field(ge=1)],
+        ) -> list[str | Image]:
+            """Look at pages `first_page` to `last_page` of a PDF or image document as images.
+
+            Use it when a page's figures, charts or diagrams matter: text extraction (`get_pages`) loses most
+            of what they show. At most 5 pages per call; page numbers match `get_pages` and search results.
+            Each image follows a `[doc 12] — p. 3` line; cite the title and page number when you use it.
+            Only PDFs and image files have page images. The pages are rendered from the file in the source;
+            if it changed since it was ingested, use `get_pages` until the next sync.
+            """
+            if last_page < first_page:
+                raise ToolError("last_page must be greater than or equal to first_page")
+            if last_page - first_page + 1 > MAX_IMAGE_PAGES:
+                raise ToolError(f"At most {MAX_IMAGE_PAGES} pages per call; request a smaller range")
+            try:
+                images = renderer.render(document_id, first_page, last_page)
+            except PageImageError as error:
+                raise ToolError(str(error)) from error
+            return [
+                part
+                for number, png in enumerate(images, start=first_page)
+                for part in (f"[doc {document_id}] — p. {number}", Image(data=png, format="png"))
+            ]
 
     return server
 
