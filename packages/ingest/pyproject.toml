@@ -9,7 +9,7 @@ dependencies = [
     "alexandria-core",
     "alexandria-embed",
     "dropbox>=12.2.5",
-    "docling>=2.154.0",
+    "docling>=2.156.0",
     "typer>=0.27.3",
     "boto3>=1.40",
     "azure-identity>=1.25",
