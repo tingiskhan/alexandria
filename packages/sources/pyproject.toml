@@ -11,7 +11,7 @@ dependencies = [
     "boto3>=1.40",
     "dropbox>=12.2.5",
     "httpx>=0.28",
-    "pydantic-settings>=2.16.3",
+    "pydantic-settings>=2.16.4",
 ]
 
 [build-system]
