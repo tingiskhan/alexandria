@@ -9,6 +9,7 @@ dependencies = [
     "alexandria-core",
     "alexandria-embed",
     "alexandria-ingest",
+    "alexandria-sources",
     "prefect>=3.9.5",
     # Prefect 3.9's scheduler fails on SQLAlchemy 2.1 ("Can't evaluate bulk DML statement") and creates no
     # scheduled runs; manual runs still work. Lift this once Prefect supports 2.1.
@@ -30,3 +31,4 @@ alexandria-workflows = "alexandria_workflows.flows:app"
 alexandria-core = { workspace = true }
 alexandria-embed = { workspace = true }
 alexandria-ingest = { workspace = true }
+alexandria-sources = { workspace = true }

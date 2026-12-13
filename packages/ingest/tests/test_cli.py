@@ -1,44 +1,39 @@
 from typing import Any
 
 import pytest
-from dropbox.exceptions import AuthError
-from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from alexandria_core.models import Document, DocumentMetadata, Page
-from alexandria_ingest import cli, sources
-from alexandria_ingest.sources.sharepoint import GraphError
+from alexandria_core.models import Document, DocumentMetadata, FileChange, Page
+from alexandria_ingest import cli
+from alexandria_sources import ConfiguredSource
+from alexandria_sources.sharepoint import GraphError
 
 from .fakes import InMemoryStore
-from .sources.test_dropbox import FakeDropboxClient
-from .sources.test_s3 import FakeObjectStore
-from .sources.test_sharepoint import ROOT, FakeGraph, file, page
 
 
-@pytest.fixture(autouse=True)
-def source_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name, value in {
-        "ALEXANDRIA_S3_BUCKET": "pdfs",
-        "ALEXANDRIA_S3_PREFIX": "papers/",
-        "ALEXANDRIA_S3_ACCESS_KEY_ID": "id",
-        "ALEXANDRIA_S3_SECRET_ACCESS_KEY": "secret",
-        "ALEXANDRIA_DROPBOX_APP_KEY": "key",
-        "ALEXANDRIA_DROPBOX_REFRESH_TOKEN": "token",
-        "ALEXANDRIA_SHAREPOINT_TENANT_ID": "tenant",
-        "ALEXANDRIA_SHAREPOINT_CLIENT_ID": "app",
-        "ALEXANDRIA_SHAREPOINT_CLIENT_SECRET": "secret",
-        "ALEXANDRIA_SHAREPOINT_SITE": "contoso.sharepoint.com:/sites/Finance",
-    }.items():
-        monkeypatch.setenv(name, value)
+class FakeSource:
+    """Lists `paths`, or raises `error` when given one."""
+
+    def __init__(self, *paths: str, error: Exception | None = None) -> None:
+        self.paths = paths
+        self.error = error
+
+    def changes(self, cursor: str | None) -> tuple[list[FileChange], str]:
+        if self.error:
+            raise self.error
+        return [FileChange(source_id=p.lower(), path=p, content_hash="h") for p in self.paths], "cursor"
+
+    def download(self, file_id: str) -> bytes:
+        raise NotImplementedError
 
 
-def test_check_source_lists_the_files_to_ingest_from_s3(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "s3")
+def use_source(monkeypatch: pytest.MonkeyPatch, source: FakeSource, name: str = "s3:pdfs/papers/") -> None:
+    monkeypatch.setattr(cli, "make_source", lambda: ConfiguredSource(name, source))
+
+
+def test_check_source_lists_the_files_to_ingest(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ALEXANDRIA_EXTRACT_FORMATS", "pdf,docx")
-    objects = FakeObjectStore(
-        {"papers/a.pdf": "e1", "papers/b.PDF": "e2", "papers/plan.docx": "e3", "papers/notes.txt": "e4"}
-    )
-    monkeypatch.setattr(sources, "make_s3_bucket", lambda _settings: objects)
+    use_source(monkeypatch, FakeSource("/papers/a.pdf", "/papers/b.PDF", "/papers/plan.docx", "/papers/notes.txt"))
 
     result = CliRunner().invoke(cli.app, ["check-source"])
 
@@ -50,22 +45,17 @@ def test_check_source_lists_the_files_to_ingest_from_s3(monkeypatch: pytest.Monk
 
 
 def test_check_source_reports_access_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Rejected(FakeDropboxClient):
-        def files_list_folder(self, path: str, *, recursive: bool) -> Any:
-            raise AuthError("req", "invalid_access_token")
-
-    monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "dropbox")
-    monkeypatch.setattr(sources, "make_dropbox_client", lambda _settings: Rejected())
+    error = GraphError("HTTP 403 accessDenied: Either scp or roles claim need to be present in the token.")
+    use_source(monkeypatch, FakeSource(error=error), name="sharepoint:site/Documents/")
 
     result = CliRunner().invoke(cli.app, ["check-source"])
 
     assert result.exit_code == 1
-    assert "dropbox:/: access failed" in result.output
+    assert "sharepoint:site/Documents/: access failed: HTTP 403 accessDenied" in result.output
 
 
 def test_check_source_reports_missing_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "s3")
-    monkeypatch.delenv("ALEXANDRIA_S3_BUCKET")
 
     result = CliRunner().invoke(cli.app, ["check-source"])
 
@@ -75,8 +65,8 @@ def test_check_source_reports_missing_settings(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_check_source_reports_unknown_formats(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "s3")
     monkeypatch.setenv("ALEXANDRIA_EXTRACT_FORMATS", "pdf,pfd")
+    use_source(monkeypatch, FakeSource())
 
     result = CliRunner().invoke(cli.app, ["check-source"])
 
@@ -84,16 +74,8 @@ def test_check_source_reports_unknown_formats(monkeypatch: pytest.MonkeyPatch) -
     assert "cannot read 'pfd'" in result.output
 
 
-def test_source_kind_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ALEXANDRIA_SOURCE_KIND", raising=False)
-    with pytest.raises(ValidationError, match="kind"):
-        sources.make_source()
-
-
 def test_check_source_shortens_long_lists(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "s3")
-    objects = FakeObjectStore({f"papers/{n:02}.pdf": "e" for n in range(12)})
-    monkeypatch.setattr(sources, "make_s3_bucket", lambda _settings: objects)
+    use_source(monkeypatch, FakeSource(*[f"/papers/{n:02}.pdf" for n in range(12)]))
 
     result = CliRunner().invoke(cli.app, ["check-source"])
 
@@ -123,30 +105,15 @@ def test_auth_prints_the_refresh_token(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.output.rstrip().endswith("ALEXANDRIA_DROPBOX_REFRESH_TOKEN=refresh-123")
 
 
-def test_check_source_lists_the_files_to_ingest_from_sharepoint(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "sharepoint")
-    graph = FakeGraph(pages={None: page(ROOT, file("f1", "Plan.docx"), file("f2", "logo.svg"))})
-    monkeypatch.setattr(sources, "make_sharepoint_client", lambda _settings: graph)
-
-    result = CliRunner().invoke(cli.app, ["check-source"])
-
-    assert result.exit_code == 0, result.output
-    assert "sharepoint:contoso.sharepoint.com:/sites/Finance/Documents/: 2 files, 1 to ingest" in result.output
-    assert "/Plan.docx" in result.output
-
-
-def test_check_source_reports_sharepoint_access_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Denied(FakeGraph):
-        def delta_page(self, link: str | None) -> Any:
-            raise GraphError("HTTP 403 accessDenied: Either scp or roles claim need to be present in the token.")
-
-    monkeypatch.setenv("ALEXANDRIA_SOURCE_KIND", "sharepoint")
-    monkeypatch.setattr(sources, "make_sharepoint_client", lambda _settings: Denied())
-
-    result = CliRunner().invoke(cli.app, ["check-source"])
-
-    assert result.exit_code == 1
-    assert "access failed: HTTP 403 accessDenied" in result.output
+@pytest.fixture
+def sharepoint_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in {
+        "ALEXANDRIA_SHAREPOINT_TENANT_ID": "tenant",
+        "ALEXANDRIA_SHAREPOINT_CLIENT_ID": "app",
+        "ALEXANDRIA_SHAREPOINT_CLIENT_SECRET": "secret",
+        "ALEXANDRIA_SHAREPOINT_SITE": "contoso.sharepoint.com:/sites/Finance",
+    }.items():
+        monkeypatch.setenv(name, value)
 
 
 class FakeLibraries:
@@ -159,6 +126,7 @@ class FakeLibraries:
         return [("Documents", "b!doc"), ("Site Assets", "b!assets")]
 
 
+@pytest.mark.usefixtures("sharepoint_env")
 def test_sharepoint_libraries_lists_names_and_drive_ids(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli, "make_sharepoint_client", lambda _settings: FakeLibraries())
 
@@ -168,6 +136,7 @@ def test_sharepoint_libraries_lists_names_and_drive_ids(monkeypatch: pytest.Monk
     assert result.output.splitlines() == ["Documents\tb!doc", "Site Assets\tb!assets"]
 
 
+@pytest.mark.usefixtures("sharepoint_env")
 def test_sharepoint_libraries_reports_access_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     error = GraphError("Sign-in failed: AADSTS7000215")
     monkeypatch.setattr(cli, "make_sharepoint_client", lambda _settings: FakeLibraries(error))
@@ -178,6 +147,7 @@ def test_sharepoint_libraries_reports_access_failure(monkeypatch: pytest.MonkeyP
     assert "contoso.sharepoint.com:/sites/Finance: access failed: Sign-in failed" in result.output
 
 
+@pytest.mark.usefixtures("sharepoint_env")
 def test_sharepoint_libraries_reports_missing_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ALEXANDRIA_SHAREPOINT_CLIENT_SECRET")
 

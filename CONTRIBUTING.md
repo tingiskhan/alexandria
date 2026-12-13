@@ -36,7 +36,7 @@ Read [docs/architecture.md](docs/architecture.md) first. In short:
 - Public modules, classes and functions need docstrings (Google style) and full type annotations; ruff enforces both.
 - Settings are pydantic-settings classes built with `settings_config("ALEXANDRIA_<COMPONENT>_")`. Document new settings in the root README's table and in `.env.example`.
 
-To add a file source, follow [Adding a source](packages/ingest/README.md#adding-a-source).
+To add a file source, follow [Adding a source](packages/sources/README.md#adding-a-source).
 
 ## Adding a migration
 

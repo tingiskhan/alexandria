@@ -48,6 +48,7 @@ members = [
     "alexandria-embed",
     "alexandria-ingest",
     "alexandria-mcp",
+    "alexandria-sources",
     "alexandria-workflows",
 ]
 
@@ -103,6 +104,7 @@ dependencies = [
     { name = "alexandria-embed" },
     { name = "alexandria-ingest" },
     { name = "alexandria-mcp" },
+    { name = "alexandria-sources" },
     { name = "alexandria-workflows" },
 ]
 
@@ -135,6 +137,7 @@ requires-dist = [
     { name = "alexandria-embed", editable = "packages/embed" },
     { name = "alexandria-ingest", editable = "packages/ingest" },
     { name = "alexandria-mcp", editable = "packages/mcp" },
+    { name = "alexandria-sources", editable = "packages/sources" },
     { name = "alexandria-workflows", editable = "workflows" },
     { name = "torch", marker = "sys_platform == 'darwin' and extra == 'cpu'", specifier = ">=2.7" },
     { name = "torch", marker = "sys_platform == 'darwin' and extra == 'cu128'", specifier = ">=2.7" },
@@ -201,12 +204,10 @@ source = { editable = "packages/ingest" }
 dependencies = [
     { name = "alexandria-core" },
     { name = "alexandria-embed" },
-    { name = "azure-identity" },
-    { name = "boto3" },
+    { name = "alexandria-sources" },
     { name = "docling" },
     { name = "dropbox" },
     { name = "dukpy" },
-    { name = "httpx" },
     { name = "typer" },
 ]
 
@@ -214,12 +215,10 @@ dependencies = [
 requires-dist = [
     { name = "alexandria-core", editable = "packages/core" },
     { name = "alexandria-embed", editable = "packages/embed" },
-    { name = "azure-identity", specifier = ">=1.25" },
-    { name = "boto3", specifier = ">=1.40" },
+    { name = "alexandria-sources", editable = "packages/sources" },
     { name = "docling", specifier = ">=2.154.0" },
     { name = "dropbox", specifier = ">=12.2.5" },
     { name = "dukpy", specifier = ">=0.6" },
-    { name = "httpx", specifier = ">=0.28" },
     { name = "typer", specifier = ">=0.27.3" },
 ]
 
@@ -230,7 +229,10 @@ source = { editable = "packages/mcp" }
 dependencies = [
     { name = "alexandria-core" },
     { name = "alexandria-embed" },
+    { name = "alexandria-sources" },
     { name = "mcp" },
+    { name = "pillow" },
+    { name = "pypdfium2" },
     { name = "pyyaml" },
     { name = "typer" },
 ]
@@ -239,9 +241,35 @@ dependencies = [
 requires-dist = [
     { name = "alexandria-core", editable = "packages/core" },
     { name = "alexandria-embed", editable = "packages/embed" },
+    { name = "alexandria-sources", editable = "packages/sources" },
     { name = "mcp", specifier = ">=2.3" },
+    { name = "pillow", specifier = ">=11" },
+    { name = "pypdfium2", specifier = ">=5.14" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "typer", specifier = ">=0.27.3" },
+]
+
+[[package]]
+name = "alexandria-sources"
+version = "0.1.0"
+source = { editable = "packages/sources" }
+dependencies = [
+    { name = "alexandria-core" },
+    { name = "azure-identity" },
+    { name = "boto3" },
+    { name = "dropbox" },
+    { name = "httpx" },
+    { name = "pydantic-settings" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alexandria-core", editable = "packages/core" },
+    { name = "azure-identity", specifier = ">=1.25" },
+    { name = "boto3", specifier = ">=1.40" },
+    { name = "dropbox", specifier = ">=12.2.5" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "pydantic-settings", specifier = ">=2.16.3" },
 ]
 
 [[package]]
@@ -252,6 +280,7 @@ dependencies = [
     { name = "alexandria-core" },
     { name = "alexandria-embed" },
     { name = "alexandria-ingest" },
+    { name = "alexandria-sources" },
     { name = "prefect" },
     { name = "sqlalchemy" },
     { name = "typer" },
@@ -262,6 +291,7 @@ requires-dist = [
     { name = "alexandria-core", editable = "packages/core" },
     { name = "alexandria-embed", editable = "packages/embed" },
     { name = "alexandria-ingest", editable = "packages/ingest" },
+    { name = "alexandria-sources", editable = "packages/sources" },
     { name = "prefect", specifier = ">=3.9.5" },
     { name = "sqlalchemy", specifier = "<2.2" },
     { name = "typer", specifier = ">=0.27.3" },

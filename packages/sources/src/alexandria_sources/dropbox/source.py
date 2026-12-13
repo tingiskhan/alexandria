@@ -6,7 +6,7 @@ from dropbox.exceptions import ApiError
 from dropbox.files import DeletedMetadata, FileMetadata
 
 from alexandria_core.models import FileChange
-from alexandria_ingest.sources.dropbox.protocols import DropboxClient
+from alexandria_sources.dropbox.protocols import DropboxClient
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +53,16 @@ class DropboxSource:
         ]
         cursor_out: str = result.cursor
         return changes, cursor_out
+
+    def current_hash(self, file_id: str) -> str | None:
+        """The file's content hash, or None when it no longer exists; `file_id` is its path_lower."""
+        try:
+            metadata = self._client.files_get_metadata(file_id)
+        except ApiError as error:
+            if error.error.is_path() and error.error.get_path().is_not_found():
+                return None
+            raise
+        return metadata.content_hash if isinstance(metadata, FileMetadata) else None
 
     def download(self, file_id: str) -> bytes:
         """The file's bytes; `file_id` is its path_lower."""

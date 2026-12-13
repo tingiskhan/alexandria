@@ -2,7 +2,7 @@
 
 import dropbox
 
-from alexandria_ingest.sources.dropbox.settings import DropboxSettings
+from alexandria_sources.dropbox.settings import DropboxSettings
 
 
 def make_dropbox_client(settings: DropboxSettings) -> dropbox.Dropbox:

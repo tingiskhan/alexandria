@@ -144,21 +144,14 @@ class PgStore:
             if conditions:
                 statement = statement.where(text(" AND ".join(conditions)).bindparams(**params))
         with Session(self._engine) as session:
-            rows = session.scalars(statement)
-            return [
-                DocumentSummary(
-                    id=r.id,
-                    source_id=r.source_id,
-                    content_hash=r.content_hash,
-                    metadata=document_metadata(r.title, r.authors, r.year, r.doi, r.doc_type),
-                    path=r.path,
-                    page_count=r.page_count,
-                    ingested_at=r.ingested_at,
-                    content_digest=r.content_digest,
-                    duplicate_of=r.duplicate_of,
-                )
-                for r in rows
-            ]
+            return [_summary(r) for r in session.scalars(statement)]
+
+    def get_document(self, document_id: int) -> DocumentSummary | None:
+        """Return a successfully ingested document by id, or None."""
+        statement = select(DocumentRow).where(DocumentRow.id == document_id, DocumentRow.status == "ok")
+        with Session(self._engine) as session:
+            row = session.scalars(statement).one_or_none()
+            return _summary(row) if row is not None else None
 
     def get_cursor(self, source: str) -> str | None:
         """Return the cursor saved for `source`, or None."""
@@ -281,3 +274,18 @@ def _release_duplicates(session: Session, *where: ColumnElement[bool]) -> None:
     ).all()
     if released:
         session.execute(delete(PageRow).where(PageRow.document_id.in_(released)))
+
+
+def _summary(row: DocumentRow) -> DocumentSummary:
+    """A document row without its pages or chunks."""
+    return DocumentSummary(
+        id=row.id,
+        source_id=row.source_id,
+        content_hash=row.content_hash,
+        metadata=document_metadata(row.title, row.authors, row.year, row.doi, row.doc_type),
+        path=row.path,
+        page_count=row.page_count,
+        ingested_at=row.ingested_at,
+        content_digest=row.content_digest,
+        duplicate_of=row.duplicate_of,
+    )

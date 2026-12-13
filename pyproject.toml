@@ -6,7 +6,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
-dependencies = ["alexandria-core", "alexandria-embed", "alexandria-ingest", "alexandria-mcp", "alexandria-workflows"]
+dependencies = ["alexandria-core", "alexandria-embed", "alexandria-ingest", "alexandria-mcp", "alexandria-sources", "alexandria-workflows"]
 
 [project.urls]
 Repository = "https://github.com/tingiskhan/alexandria"
@@ -25,6 +25,7 @@ alexandria-core = { workspace = true }
 alexandria-embed = { workspace = true }
 alexandria-ingest = { workspace = true }
 alexandria-mcp = { workspace = true }
+alexandria-sources = { workspace = true }
 alexandria-workflows = { workspace = true }
 # The PyTorch indexes have no macOS wheels, so macOS always gets PyPI's build (CPU and Apple MPS).
 torch = [
@@ -92,7 +93,14 @@ ignore = [
 convention = "google"
 
 [tool.ruff.lint.isort]
-known-first-party = ["alexandria_core", "alexandria_embed", "alexandria_ingest", "alexandria_mcp", "alexandria_workflows"]
+known-first-party = [
+  "alexandria_core",
+  "alexandria_embed",
+  "alexandria_ingest",
+  "alexandria_mcp",
+  "alexandria_sources",
+  "alexandria_workflows",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "PLR2004", "ARG", "D"]
@@ -105,7 +113,14 @@ python-version = "3.13"
 include = ["packages", "workflows", "conftest.py"]
 
 [tool.coverage.run]
-source_pkgs = ["alexandria_core", "alexandria_embed", "alexandria_ingest", "alexandria_mcp", "alexandria_workflows"]
+source_pkgs = [
+  "alexandria_core",
+  "alexandria_embed",
+  "alexandria_ingest",
+  "alexandria_mcp",
+  "alexandria_sources",
+  "alexandria_workflows",
+]
 branch = true
 
 [tool.coverage.report]

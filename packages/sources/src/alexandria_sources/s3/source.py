@@ -3,7 +3,7 @@
 import json
 
 from alexandria_core.models import FileChange
-from alexandria_ingest.sources.s3.protocols import ObjectStore
+from alexandria_sources.s3.protocols import ObjectStore
 
 
 class S3Source:
@@ -31,6 +31,10 @@ class S3Source:
             for key in sorted(previous.keys() - current.keys())
         ]
         return changes, json.dumps(current, sort_keys=True)
+
+    def current_hash(self, file_id: str) -> str | None:
+        """The object's ETag, or None when it no longer exists; `file_id` is its key."""
+        return self._objects.etag(file_id)
 
     def download(self, file_id: str) -> bytes:
         """The object's bytes; `file_id` is its key."""

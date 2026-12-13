@@ -92,6 +92,18 @@ def test_get_pages_returns_inclusive_range_in_order(store: PgStore) -> None:
     assert pages[0].markdown == "page 2 of id:1"
 
 
+def test_get_document_returns_ok_documents_only(store: PgStore, engine: Engine) -> None:
+    store.upsert_document(make_doc(), [])
+    [summary] = store.list_documents()
+    store.mark_failed(FileChange(source_id="f", path="/papers/failed.pdf", content_hash="h"), "boom")
+    with Session(engine) as session:
+        failed_id = session.scalars(select(DocumentRow.id).where(DocumentRow.source_id == "f")).one()
+
+    assert store.get_document(summary.id) == summary
+    assert store.get_document(failed_id) is None
+    assert store.get_document(max(summary.id, failed_id) + 1) is None
+
+
 def test_failed_document_is_hidden_and_retryable(store: PgStore, engine: Engine) -> None:
     store.upsert_document(make_doc(), make_chunks(["a"]))
     change = FileChange(source_id="id:1", path="/papers/id:1.pdf", content_hash="h2")

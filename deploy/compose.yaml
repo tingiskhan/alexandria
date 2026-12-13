@@ -17,7 +17,7 @@ x-alexandria: &alexandria
   environment: &environment
     ALEXANDRIA_DATABASE_URL: postgresql+psycopg://alexandria:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/alexandria
     PREFECT_API_URL: http://prefect:4200/api
-    PREFECT_LOGGING_EXTRA_LOGGERS: alexandria_ingest
+    PREFECT_LOGGING_EXTRA_LOGGERS: alexandria_ingest,alexandria_sources
   volumes:
     - models:/models
   restart: unless-stopped

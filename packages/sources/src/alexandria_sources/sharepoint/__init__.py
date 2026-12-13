@@ -4,11 +4,11 @@ Signs in as an Entra ID app with a client secret (client credentials, through az
 unattended. The README describes the app registration and how an admin grants it read access to a site.
 """
 
-from alexandria_ingest.sources.sharepoint.client import GraphHttpClient, make_sharepoint_client
-from alexandria_ingest.sources.sharepoint.errors import GraphError, ResyncRequiredError
-from alexandria_ingest.sources.sharepoint.protocols import Credential, GraphClient
-from alexandria_ingest.sources.sharepoint.settings import SharePointSettings
-from alexandria_ingest.sources.sharepoint.source import SharePointSource
+from alexandria_sources.sharepoint.client import GraphHttpClient, make_sharepoint_client
+from alexandria_sources.sharepoint.errors import GraphError, ResyncRequiredError
+from alexandria_sources.sharepoint.protocols import Credential, GraphClient
+from alexandria_sources.sharepoint.settings import SharePointSettings
+from alexandria_sources.sharepoint.source import SharePointSource
 
 __all__ = [
     "Credential",

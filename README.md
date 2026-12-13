@@ -25,7 +25,8 @@ Alexandria only indexes documents that are already in your storage. It doesn't f
 | --- | --- | --- |
 | [`alexandria-core`](packages/core/README.md) | Domain types, protocols, schema and migrations, `PgStore`, hybrid search | SQLAlchemy, psycopg, pgvector |
 | [`alexandria-embed`](packages/embed/README.md) | `SentenceTransformerEmbedder` (BGE-M3, 1024 dimensions) | PyTorch |
-| [`alexandria-ingest`](packages/ingest/README.md) | File sources (S3, Dropbox, SharePoint), Docling extraction, chunking, the pipeline, a CLI | Docling, boto3, Dropbox SDK, azure-identity, httpx |
+| [`alexandria-sources`](packages/sources/README.md) | File sources (S3, Dropbox, SharePoint) | boto3, Dropbox SDK, azure-identity, httpx |
+| [`alexandria-ingest`](packages/ingest/README.md) | Docling extraction, chunking, the pipeline, a CLI | Docling |
 | [`alexandria-mcp`](packages/mcp/README.md) | Read-only MCP server | mcp SDK |
 | [`alexandria-workflows`](workflows/README.md) | Prefect flows; the only code that imports Prefect | Prefect |
 
@@ -106,7 +107,7 @@ Secrets are `SecretStr`, so they never appear in logs or reprs. An empty value (
 | Variable | Class | Required | Used by | Notes |
 | --- | --- | --- | --- | --- |
 | `ALEXANDRIA_DATABASE_URL` | `DatabaseSettings` (core) | yes, secret | workflows, MCP | `postgresql+psycopg://user:password@host:5432/alexandria` |
-| `ALEXANDRIA_SOURCE_KIND` | `SourceSettings` (ingest) | yes | workflows | `s3`, `dropbox` or `sharepoint`; only that source's settings are loaded |
+| `ALEXANDRIA_SOURCE_KIND` | `SourceSettings` (ingest) | yes | workflows, MCP with page images | `s3`, `dropbox` or `sharepoint`; only that source's settings are loaded |
 | `ALEXANDRIA_S3_ENDPOINT_URL` | `S3Settings` (ingest `sources/s3/`) | no (AWS) | workflows | e.g. `http://rustfs:9000` |
 | `ALEXANDRIA_S3_BUCKET` | `S3Settings` | yes (S3) | workflows | |
 | `ALEXANDRIA_S3_PREFIX` | `S3Settings` | no (`""`) | workflows | Only sync keys under this prefix, e.g. `papers/` |
@@ -143,6 +144,9 @@ Secrets are `SecretStr`, so they never appear in logs or reprs. An empty value (
 | `ALEXANDRIA_MCP_HOST` | `McpSettings` (mcp) | no (`127.0.0.1`) | MCP | Where `--transport streamable-http` listens; the Docker image's compose file sets `0.0.0.0` inside the container |
 | `ALEXANDRIA_MCP_PORT` | `McpSettings` | no (`8000`) | MCP | |
 | `ALEXANDRIA_MCP_ALLOWED_HOSTS` | `McpSettings` | no | MCP | Other names clients reach the HTTP server by, comma-separated, e.g. your proxy's; requests for any other name than localhost are refused |
+| `ALEXANDRIA_MCP_PAGE_IMAGES` | `McpSettings` | no (`false`) | MCP | Serve `get_page_images`, which renders pages from the source's original files; needs the source settings (`ALEXANDRIA_SOURCE_KIND` and that backend's), ideally with read-only credentials of the server's own. See [Page images](#page-images) |
+| `ALEXANDRIA_MCP_PAGE_CACHE_DIR` | `McpSettings` | no (`~/.cache/alexandria/originals`) | MCP | Recently downloaded originals; disposable |
+| `ALEXANDRIA_MCP_PAGE_CACHE_MAX_BYTES` | `McpSettings` | no (`1000000000`) | MCP | The cache's size cap; least recently used originals are evicted first. `0` turns the cache off |
 
 To add settings for a new component, define a `BaseSettings` subclass in its package with `model_config = settings_config("ALEXANDRIA_<COMPONENT>_")` from `alexandria_core.settings`, and load it in the entry points that use it.
 
@@ -154,7 +158,7 @@ Pick one with `ALEXANDRIA_SOURCE_KIND`, then check that Alexandria can reach it 
 uv run --extra cpu alexandria-ingest check-source
 ```
 
-Documents are keyed by the source's file id (the S3 key or the Dropbox path), so a moved or renamed file is re-ingested. To add another kind of source, see [Adding a source](packages/ingest/README.md#adding-a-source).
+Documents are keyed by the source's file id (the S3 key or the Dropbox path), so a moved or renamed file is re-ingested. To add another kind of source, see [Adding a source](packages/sources/README.md#adding-a-source).
 
 ### File formats
 
@@ -264,7 +268,7 @@ Ingest runs as Prefect flows, served from the machine that does the work (ideall
 
 ```bash
 export PREFECT_API_URL=http://<prefect-server>:4200/api   # or run `uv run --extra cu128 prefect server start` locally
-export PREFECT_LOGGING_EXTRA_LOGGERS=alexandria_ingest     # show pipeline logs in the Prefect UI
+export PREFECT_LOGGING_EXTRA_LOGGERS=alexandria_ingest,alexandria_sources     # show pipeline logs in the Prefect UI
 uv run --extra cu128 alexandria-workflows serve
 ```
 
@@ -282,6 +286,12 @@ uv run --extra cpu alexandria-mcp --transport stdio
 ```
 
 It loads the embedding model on the CPU at startup, which takes a few seconds, and only reads from the database, apart from migrating it to the newest schema on start (see [Upgrading](#upgrading)). `--transport streamable-http` serves on `127.0.0.1:8000` (`ALEXANDRIA_MCP_HOST`, `ALEXANDRIA_MCP_PORT`) **without authentication**; don't expose it beyond localhost without an authenticating proxy in front. The tools are described in [alexandria-mcp](packages/mcp/README.md).
+
+### Page images
+
+Text extraction loses most of what figures and charts show. With `ALEXANDRIA_MCP_PAGE_IMAGES=true`, the server adds a `get_page_images` tool that shows pages of PDFs and image files as images. Alexandria stores no images or original files: the tool downloads the original from the source when asked and renders the requested pages, so the server needs the source settings too (`ALEXANDRIA_SOURCE_KIND` and that backend's). Give it read-only credentials of its own, separate from the ingest worker's, since it is the part of Alexandria that clients reach (see [SECURITY.md](SECURITY.md)).
+
+Before rendering, it checks that the file in the source still has the hash it had at ingestion; if it changed, the tool says so instead of showing pages that may not match `get_pages`, until the next sync ingests the new version. Recently downloaded originals are kept in a disk cache (`ALEXANDRIA_MCP_PAGE_CACHE_DIR`, at most `ALEXANDRIA_MCP_PAGE_CACHE_MAX_BYTES`, 1 GB by default), so looking at several pages of a large file downloads it once. Word, PowerPoint, Excel, HTML and text files have no page images.
 
 ## Evaluating retrieval
 

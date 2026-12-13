@@ -34,21 +34,25 @@ Simplicity comes first. When two designs work, pick the one with fewer files, fe
 
 ## Packages
 
-The code is a uv workspace of five packages, split by dependency weight. The MCP server must not pull in Docling, and only the code that embeds pulls in PyTorch.
+The code is a uv workspace of six packages, split by dependency weight. The MCP server must not pull in Docling, and only the code that embeds pulls in PyTorch. The file sources are a package of their own because both ingest and the MCP server (for page images) read from them.
 
 ```text
 alexandria-core ◄── alexandria-embed ◄── alexandria-ingest ◄── alexandria-workflows
-       ▲                   ▲
-       └───────── alexandria-mcp
+   ▲   ▲               ▲                        │
+   │   └── alexandria-sources ◄─────────────────┤
+   │               ▲                            │
+   └───────── alexandria-mcp                    │
+       (and embed, sources)       (workflows also uses sources)
 ```
 
 | Package | Holds | Depends on |
 | --- | --- | --- |
 | `alexandria-core` | Models, protocols, schema, `PgStore`, hybrid search, the settings convention | SQLAlchemy, psycopg, pgvector, pydantic-settings |
 | `alexandria-embed` | `SentenceTransformerEmbedder`, `CrossEncoderReranker` | core, sentence-transformers (PyTorch) |
-| `alexandria-ingest` | Sources (S3, Dropbox), `DoclingExtractor`, `TranscriptExtractor`, `chunk_pages`, the pipeline steps, a CLI | core, embed, Docling, boto3, Dropbox SDK |
-| `alexandria-mcp` | The MCP server | core, embed, mcp |
-| `alexandria-workflows` | The Prefect flows and the ingest composition root | core, embed, ingest, Prefect |
+| `alexandria-sources` | The file sources (S3, Dropbox, SharePoint), `make_source`, `make_original_files` | core, boto3, Dropbox SDK, azure-identity, httpx |
+| `alexandria-ingest` | `DoclingExtractor`, `TranscriptExtractor`, `chunk_pages`, the pipeline steps, a CLI | core, embed, sources, Docling |
+| `alexandria-mcp` | The MCP server | core, embed, sources, mcp |
+| `alexandria-workflows` | The Prefect flows and the ingest composition root | core, embed, ingest, sources, Prefect |
 
 Only ingest writes to the database. The MCP server only reads, so a failed ingest run never breaks searching. The one exception is schema: on start it runs the migrations (`migrate`), so an upgraded server works before the next sync.
 
@@ -80,7 +84,7 @@ The cursor is stored under the source's name plus the sorted list of formats to 
 
 ### Sources
 
-A source implements `FileSource`: `changes(cursor)` returns the changed files and a new cursor, and `download(file_id)` returns a file's bytes. A source has two jobs: report every deletion, and give each file a hash that changes when its content does.
+A source implements `FileSource`: `changes(cursor)` returns the changed files and a new cursor, and `download(file_id)` returns a file's bytes. A source has two jobs: report every deletion, and give each file a hash that changes when its content does. The same classes implement `OriginalFiles` (`current_hash(file_id)` and `download`), which the MCP server uses to render pages as images from the original file, after checking that the hash still matches the one stored at ingestion.
 
 - **S3** (`S3Source`) has no change feed, so each sync lists the prefix and compares it with the previous listing, which is the cursor (`{key: etag}` as JSON). Works with AWS, RustFS, MinIO and anything else that speaks S3, using path-style addressing.
 - **Dropbox** (`DropboxSource`) uses Dropbox's own cursor (`files/list_folder/continue`). If Dropbox resets the cursor, it falls back to a full listing, and content hashes keep unchanged files from being processed again. Files are keyed by `path_lower`, because deletions only carry a path. Authentication uses an offline refresh token from a one-off PKCE flow (`alexandria-ingest auth`), with no app secret.
