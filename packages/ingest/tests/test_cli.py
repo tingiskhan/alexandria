@@ -10,9 +10,9 @@ from alexandria_ingest import cli, sources
 from alexandria_ingest.sources.sharepoint import GraphError
 
 from .fakes import InMemoryStore
+from .sources.sharepoint.fakes import ROOT, FakeGraph, file, page
 from .sources.test_dropbox import FakeDropboxClient
 from .sources.test_s3 import FakeObjectStore
-from .sources.test_sharepoint import ROOT, FakeGraph, file, page
 
 
 @pytest.fixture(autouse=True)
