@@ -10,7 +10,7 @@ dependencies = [
     "alexandria-embed",
     "alexandria-sources",
     "dropbox>=12.2.5",  # the auth command's OAuth flow
-    "docling>=2.154.0",
+    "docling>=2.157.0",
     "typer>=0.27.3",
     "dukpy>=0.6",
 ]
