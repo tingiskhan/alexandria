@@ -45,7 +45,7 @@ def markdown(doctags: str) -> str:
         ("<section_header_level_1>@On x_{<t} and more</section_header_level_1>", r"## On x\_{<t} and more"),
         ("<formula>@x_{<t} = y</formula>", "$$x_{<t} = y$$"),
         ("<unordered_list><list_item>@x$_{<t}$ and more</list_item></unordered_list>", r"- x$\_{<t}$ and more"),
-        ("<code>@<_C_>#include <stdio.h>\nint i<n;</code>", "```\n#include <stdio.h>\nint i<n;\n```"),
+        ("<code>@<_C_>#include <stdio.h>\nint i<n;</code>", "```c\n#include <stdio.h>\nint i<n;\n```"),
     ],
 )
 def test_text_after_a_literal_less_than_survives(doctags: str, expected: str) -> None:
