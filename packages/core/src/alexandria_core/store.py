@@ -27,6 +27,7 @@ from alexandria_core.models import (
     SearchHit,
     SearchQuery,
     content_digest,
+    is_web_page,
 )
 from alexandria_core.search import document_conditions, hybrid_search
 
@@ -100,11 +101,17 @@ class PgStore:
     def delete_document(self, source_id: str) -> None:
         """Delete the document, or every document below it when source_id is a deleted folder's path.
 
-        Duplicates of the deleted documents that are not deleted with them are released, to be ingested again.
+        A web page's URL deletes only that page: `https://example.com/blog` is not the folder of
+        `https://example.com/blog/post`. Duplicates of the deleted documents that are not deleted with them are
+        released, to be ingested again.
         """
-        deleted = or_(
-            DocumentRow.source_id == source_id,
-            DocumentRow.source_id.startswith(source_id.rstrip("/") + "/", autoescape=True),
+        deleted = (
+            DocumentRow.source_id == source_id
+            if is_web_page(source_id)
+            else or_(
+                DocumentRow.source_id == source_id,
+                DocumentRow.source_id.startswith(source_id.rstrip("/") + "/", autoescape=True),
+            )
         )
         with Session(self._engine) as session, session.begin():
             _release_duplicates(session, DocumentRow.duplicate_of.in_(select(DocumentRow.id).where(deleted)), ~deleted)

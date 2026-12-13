@@ -136,6 +136,15 @@ Stored Markdown has one maths convention: inline `\(...\)`, display `$$...$$`, w
 
 `SentenceTransformerEmbedder` loads a pinned model and revision (BGE-M3 by default), applies the model's query and document prompts if it defines any, and L2-normalises vectors so cosine distance works. Ingest embeds on the GPU in batches; the MCP server embeds queries on the CPU, which is fast enough for short text. Both must use the same model and revision.
 
+### Web pages
+
+`alexandria_ingest.web` adds one public web page by URL (`add-url` flow and `alexandria-workflows add-url`). It is not a `FileSource`: there is nothing to list, and a page is added on request, not synced. `prepare_web_page` fetches with httpx (redirects followed, an identifying user agent, HTML only, 20 MB cap), keeps the main content with BeautifulSoup (the first `<article>`, else `<main>`, else the body; navigation, headers, footers, forms and elements whose class or id names comments, sharing, sidebars and the like are dropped, unless they hold most of the text), reads metadata from the page's tags, and hands the result to the Docling extractor as an HTML file. From there it is `index_document`, the same duplicate check, chunking and embedding as for a file, and `store_document`.
+
+- `source_id` is the canonical URL (`<link rel=canonical>` on the same site, else the URL after redirects, without the fragment). No file source reports such an id, so a sync never deletes a web page, and `delete_document` of a URL deletes only that page, never the pages "below" it. `alexandria-ingest remove-url` removes one.
+- `content_hash` is a SHA-256 of the extracted main content, not of the response, which changes with every request on most sites. Adding a page again is a no-op unless the article changed.
+- A fetch that fails raises and stores nothing, so an existing snapshot is kept; it is not recorded as failed. A web page can still become failed when it was a duplicate whose original went away (see [Duplicates](#duplicates)): the sync retries failed rows, and `process_change` fetches a web page's URL again instead of asking the file source.
+- `get_page_images` doesn't apply: the path has no file extension, so the tool says page images are only for PDFs and images.
+
 ### Orchestration
 
 `alexandria-workflows` serves two Prefect deployments, `sync` and `reindex`, without schedules: runs are started from the Prefect UI, the CLI, or an automation. Each deployment allows one run at a time, because overlapping syncs would compete for the GPU and race on the cursor.

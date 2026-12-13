@@ -77,7 +77,7 @@ def build_server(
         e.g. to compare two reports or to dig deeper into one. Leave it empty to search everything.
 
         To narrow the search without looking up ids first, pass any of: `path_prefix` (one folder,
-        case-insensitive, e.g. "/reports/2025"), `doc_type` (paper, book, policy, transcript or other) and
+        case-insensitive, e.g. "/reports/2025"), `doc_type` (paper, book, policy, transcript, web or other) and
         `year_from` / `year_to` (inclusive; documents with an unknown year are left out). All filters given
         must match, and `limit` is still filled when enough matching passages exist.
 
@@ -104,7 +104,7 @@ def build_server(
     ) -> str:
         """List the documents in the library: id, title, authors, year, type, pages, DOI, path and ingest date.
 
-        The type is paper, book, policy, transcript or other. Authors, year and DOI are left out when unknown.
+        The type is paper, book, policy, transcript, web or other. Authors, year and DOI are left out when unknown.
         A document with the same content as another ends in `DUPLICATE of doc N`: `search` skips it and returns
         doc N's passages instead, so search or cite doc N. `get_pages` still reads it.
 

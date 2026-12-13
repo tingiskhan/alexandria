@@ -1,10 +1,11 @@
 """Prefect wiring. The only module that imports Prefect; all logic lives in alexandria_ingest."""
 
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, cast
 
+import httpx
 import typer
 from prefect import flow, serve, task
 from prefect.cache_policies import NO_CACHE
@@ -17,7 +18,7 @@ from prefect.workers.process import ProcessWorker
 
 from alexandria_core.db import EMBEDDING_DIMENSION, make_engine, wait_for_database
 from alexandria_core.migrate import migrate
-from alexandria_core.models import DocumentSummary, FileChange
+from alexandria_core.models import DocumentSummary, FileChange, is_web_page
 from alexandria_core.protocols import DocumentStore, Embedder, Extractor, FileSource
 from alexandria_core.settings import DatabaseSettings
 from alexandria_core.store import PgStore
@@ -37,6 +38,7 @@ from alexandria_ingest.pipeline import (
     triage,
 )
 from alexandria_ingest.settings import BoilerplateSettings, ChunkSettings, ExtractSettings, MetadataSettings
+from alexandria_ingest.web import WebPageError, make_web_client, prepare_web_page
 from alexandria_sources import make_source
 from alexandria_workflows.settings import WorkflowSettings
 
@@ -59,6 +61,7 @@ class Pipeline:
     formats: frozenset[str]  # file extensions to ingest
     metadata_reader: MetadataReader
     boilerplate: BoilerplateRules | None = None  # what to strip before chunking; None strips nothing
+    web_client: httpx.Client = field(default_factory=make_web_client)  # fetches pages added by URL
 
 
 def build_pipeline() -> Pipeline:
@@ -123,8 +126,37 @@ def store_document_task(indexed: IndexedDocument, pipeline: Pipeline) -> None:
     store_document(indexed, store=pipeline.store)
 
 
+@task(retries=2, retry_delay_seconds=60, cache_policy=NO_CACHE, task_run_name="prepare {url}")
+def prepare_web_page_task(url: str, pipeline: Pipeline) -> IndexedDocument | None:
+    """Run `prepare_web_page`: fetch, keep the main content, extract, chunk and embed. None if unchanged."""
+    return prepare_web_page(
+        url,
+        client=pipeline.web_client,
+        extractor=pipeline.extractor,
+        embedder=pipeline.embedder,
+        store=pipeline.store,
+        max_tokens=pipeline.max_tokens,
+        boilerplate=pipeline.boilerplate,
+    )
+
+
+def process_web_page(url: str, pipeline: Pipeline) -> Outcome:
+    """Fetch a web page again and store it if it changed."""
+    indexed = prepare_web_page_task(url, pipeline)
+    if indexed is None:
+        return "unchanged"
+    store_document_task(indexed, pipeline)
+    return indexed.outcome
+
+
 def process_change(change: FileChange, pipeline: Pipeline) -> Outcome:
-    """process_file, as one task per step."""
+    """process_file, as one task per step.
+
+    A web page only comes up as a retry: one that was released as a duplicate (see `DocumentStore.mark_failed`)
+    is fetched again rather than downloaded from the source.
+    """
+    if is_web_page(change.source_id):
+        return process_web_page(change.source_id, pipeline)
     outcome = triage_task(change, pipeline)
     if outcome is not None:
         return outcome
@@ -174,6 +206,17 @@ def reindex_flow() -> None:
         reindex_document_task(summary, pipeline)
 
 
+@flow(name="add-url", flow_run_name="add {url}")
+def add_url_flow(url: str) -> Outcome:
+    """Add one public web page to the library, or update its snapshot if the article changed.
+
+    Keeps the page's main content (no navigation, footers or comments) and indexes it as a document of type
+    `web` under `/web/<host>/<path>`. A sync never deletes it; `alexandria-ingest remove-url` does. A page that
+    can't be fetched fails the run and leaves an existing snapshot as it is.
+    """
+    return process_web_page(url, build_pipeline())
+
+
 app = typer.Typer(name="alexandria-workflows", no_args_is_help=True)
 
 
@@ -183,7 +226,7 @@ def main() -> None:
 
 
 def deployments() -> list["RunnerDeployment"]:
-    """The sync and reindex deployments. `sync` runs every ALEXANDRIA_SYNC_INTERVAL, if that is set."""
+    """The sync, reindex and add-url deployments. `sync` runs every ALEXANDRIA_SYNC_INTERVAL, if that is set."""
     interval = WorkflowSettings().interval
     # One run at a time per deployment: overlapping syncs would compete for the GPU and race on the cursor.
     # The entrypoint is the installed module rather than this file's path, so any worker with Alexandria
@@ -191,12 +234,24 @@ def deployments() -> list["RunnerDeployment"]:
     module = EntrypointType.MODULE_PATH
     sync = sync_flow.to_deployment(name="sync", concurrency_limit=1, entrypoint_type=module, interval=interval)
     reindex = reindex_flow.to_deployment(name="reindex", concurrency_limit=1, entrypoint_type=module)
-    return [cast("RunnerDeployment", sync), cast("RunnerDeployment", reindex)]
+    add_url = add_url_flow.to_deployment(name="add-url", concurrency_limit=1, entrypoint_type=module)
+    return [cast("RunnerDeployment", d) for d in (sync, reindex, add_url)]
+
+
+@app.command(name="add-url")
+def add_url_command(url: Annotated[str, typer.Argument(help="The page's http(s) URL.")]) -> None:
+    """Add one public web page to the library now, in this process (see the add-url flow)."""
+    try:
+        outcome = add_url_flow(url)
+    except WebPageError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    typer.echo(f"{url}: {outcome}")
 
 
 @app.command(name="serve")
 def serve_command() -> None:
-    """Serve the sync and reindex deployments from this process.
+    """Serve the sync, reindex and add-url deployments from this process.
 
     `sync` runs every ALEXANDRIA_SYNC_INTERVAL, if that is set. Otherwise, and always for `reindex`, start runs
     from Prefect.
@@ -208,7 +263,7 @@ def serve_command() -> None:
 def deploy_command(
     work_pool: Annotated[str, typer.Option(help="The process work pool to run on; created if missing.")] = "alexandria",
 ) -> None:
-    """Register the sync and reindex deployments on a work pool, then exit.
+    """Register the sync, reindex and add-url deployments on a work pool, then exit.
 
     A worker runs them: `prefect worker start --pool <work pool>`, wherever Alexandria and its settings are.
     Deploying again updates the deployments, for example after changing ALEXANDRIA_SYNC_INTERVAL.

@@ -8,8 +8,9 @@ Runs the [ingest pipeline](../packages/ingest/README.md) with [Prefect](https://
 | --- | --- |
 | `sync` | Ingests what changed in the configured source since the last run, plus files that failed before. Returns the number of files that still failed. |
 | `reindex` | Re-chunks and re-embeds every stored document from its stored pages, e.g. after changing the embedding model. Does not touch the source. |
+| `add-url` | Adds one public web page, the run's `url` parameter, as a snapshot of its main content. `alexandria-workflows add-url <url>` runs it in-process. See [Web pages](../README.md#web-pages). |
 
-`sync` runs every `ALEXANDRIA_SYNC_INTERVAL` when that is set (`WorkflowSettings` in `settings.py`: seconds, `30m`, `1h`, `1d` or ISO 8601). Otherwise, and always for `reindex`, start runs from the Prefect UI, with `prefect deployment run sync/sync`, or from an automation or webhook you set up in Prefect. Each deployment has a concurrency limit of 1, so a run that is started while another is still going waits for it to finish instead of competing for the GPU and the sync cursor.
+`sync` runs every `ALEXANDRIA_SYNC_INTERVAL` when that is set (`WorkflowSettings` in `settings.py`: seconds, `30m`, `1h`, `1d` or ISO 8601). Otherwise, and always for `reindex` and `add-url`, start runs from the Prefect UI, with `prefect deployment run sync/sync`, or from an automation or webhook you set up in Prefect. Each deployment has a concurrency limit of 1, so a run that is started while another is still going waits for it to finish instead of competing for the GPU and the sync cursor.
 
 `build_pipeline()` is the composition root. It loads all settings first, so missing configuration fails before any work starts. Then it waits for the database, creates the schema if needed, loads Docling and the embedding model, and checks that the model's dimension matches the schema.
 
