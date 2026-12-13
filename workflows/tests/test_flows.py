@@ -13,8 +13,8 @@ from alexandria_core.models import Document, EmbeddedChunk, FileChange
 from alexandria_ingest import extract
 from alexandria_ingest.extract import FormatRouter
 from alexandria_ingest.metadata import MetadataReader
-from alexandria_ingest.sources import ConfiguredSource
 from alexandria_ingest.transcript import TranscriptExtractor
+from alexandria_sources import ConfiguredSource
 from alexandria_workflows import flows
 
 from .fakes import FakeEmbedder, FakeExtractor, FakeFileSource, InMemoryStore

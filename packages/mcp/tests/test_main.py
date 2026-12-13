@@ -8,7 +8,6 @@ from sqlalchemy import Engine
 from starlette.testclient import TestClient
 
 from alexandria_core.db import EMBEDDING_DIMENSION
-from alexandria_ingest import sources
 from alexandria_mcp import main as module
 from alexandria_mcp.main import Transport, main, run
 from alexandria_mcp.page_images import PageImages
@@ -126,7 +125,7 @@ def test_page_images_render_from_the_configured_source(
     servers: list[FakeServer], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     originals = FakeOriginals()
-    monkeypatch.setattr(sources, "make_original_files", lambda: originals)
+    monkeypatch.setattr(module, "make_original_files", lambda: originals)
     monkeypatch.setenv("ALEXANDRIA_MCP_PAGE_IMAGES", "true")
     monkeypatch.setenv("ALEXANDRIA_MCP_PAGE_CACHE_DIR", str(tmp_path / "originals"))
     monkeypatch.setenv("ALEXANDRIA_MCP_PAGE_CACHE_MAX_BYTES", "1000")

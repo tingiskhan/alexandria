@@ -25,7 +25,8 @@ Alexandria only indexes documents that are already in your storage. It doesn't f
 | --- | --- | --- |
 | [`alexandria-core`](packages/core/README.md) | Domain types, protocols, schema and migrations, `PgStore`, hybrid search | SQLAlchemy, psycopg, pgvector |
 | [`alexandria-embed`](packages/embed/README.md) | `SentenceTransformerEmbedder` (BGE-M3, 1024 dimensions) | PyTorch |
-| [`alexandria-ingest`](packages/ingest/README.md) | File sources (S3, Dropbox, SharePoint), Docling extraction, chunking, the pipeline, a CLI | Docling, boto3, Dropbox SDK, azure-identity, httpx |
+| [`alexandria-sources`](packages/sources/README.md) | File sources (S3, Dropbox, SharePoint) | boto3, Dropbox SDK, azure-identity, httpx |
+| [`alexandria-ingest`](packages/ingest/README.md) | Docling extraction, chunking, the pipeline, a CLI | Docling |
 | [`alexandria-mcp`](packages/mcp/README.md) | Read-only MCP server | mcp SDK |
 | [`alexandria-workflows`](workflows/README.md) | Prefect flows; the only code that imports Prefect | Prefect |
 
@@ -157,7 +158,7 @@ Pick one with `ALEXANDRIA_SOURCE_KIND`, then check that Alexandria can reach it 
 uv run --extra cpu alexandria-ingest check-source
 ```
 
-Documents are keyed by the source's file id (the S3 key or the Dropbox path), so a moved or renamed file is re-ingested. To add another kind of source, see [Adding a source](packages/ingest/README.md#adding-a-source).
+Documents are keyed by the source's file id (the S3 key or the Dropbox path), so a moved or renamed file is re-ingested. To add another kind of source, see [Adding a source](packages/sources/README.md#adding-a-source).
 
 ### File formats
 
@@ -267,7 +268,7 @@ Ingest runs as Prefect flows, served from the machine that does the work (ideall
 
 ```bash
 export PREFECT_API_URL=http://<prefect-server>:4200/api   # or run `uv run --extra cu128 prefect server start` locally
-export PREFECT_LOGGING_EXTRA_LOGGERS=alexandria_ingest     # show pipeline logs in the Prefect UI
+export PREFECT_LOGGING_EXTRA_LOGGERS=alexandria_ingest,alexandria_sources     # show pipeline logs in the Prefect UI
 uv run --extra cu128 alexandria-workflows serve
 ```
 

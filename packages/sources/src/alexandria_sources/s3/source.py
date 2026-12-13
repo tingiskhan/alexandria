@@ -3,7 +3,7 @@
 import json
 
 from alexandria_core.models import FileChange
-from alexandria_ingest.sources.s3.protocols import ObjectStore
+from alexandria_sources.s3.protocols import ObjectStore
 
 
 class S3Source:

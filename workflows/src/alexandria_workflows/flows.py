@@ -37,7 +37,7 @@ from alexandria_ingest.pipeline import (
     triage,
 )
 from alexandria_ingest.settings import BoilerplateSettings, ChunkSettings, ExtractSettings, MetadataSettings
-from alexandria_ingest.sources import make_source
+from alexandria_sources import make_source
 from alexandria_workflows.settings import WorkflowSettings
 
 if TYPE_CHECKING:

@@ -11,8 +11,8 @@ from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import HttpWaitStrategy
 
 from alexandria_core.models import FileChange
-from alexandria_ingest.sources.s3 import S3Settings, S3Source, make_s3_bucket
-from alexandria_ingest.sources.s3.client import Boto3Bucket
+from alexandria_sources.s3 import S3Settings, S3Source, make_s3_bucket
+from alexandria_sources.s3.client import Boto3Bucket
 
 
 @dataclass

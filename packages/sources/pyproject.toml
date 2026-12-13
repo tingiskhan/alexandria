@@ -1,0 +1,25 @@
+[project]
+name = "alexandria-sources"
+version = "0.1.0"
+description = "File sources (S3, Dropbox, SharePoint) for Alexandria: list changes, download and hash single files"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "alexandria-core",
+    "azure-identity>=1.25",
+    "boto3>=1.40",
+    "dropbox>=12.2.5",
+    "httpx>=0.28",
+    "pydantic-settings>=2.16.3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/alexandria_sources"]
+
+[tool.uv.sources]
+alexandria-core = { workspace = true }

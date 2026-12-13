@@ -17,6 +17,7 @@ from alexandria_mcp.page_images import OriginalCache, PageImages
 from alexandria_mcp.retrieval import Retrieval
 from alexandria_mcp.server import build_server
 from alexandria_mcp.settings import McpSettings
+from alexandria_sources import make_original_files
 
 
 class Transport(StrEnum):
@@ -55,9 +56,6 @@ def build_page_images(store: DocumentStore, settings: McpSettings) -> PageImages
     """The page renderer when ALEXANDRIA_MCP_PAGE_IMAGES is on, over the source in ALEXANDRIA_SOURCE_*; else None."""
     if not settings.page_images:
         return None
-    # Imported here: the sources live in alexandria-ingest, which only page images need.
-    from alexandria_ingest.sources import make_original_files  # noqa: PLC0415
-
     cache = OriginalCache(settings.page_cache_dir, settings.page_cache_max_bytes)
     return PageImages(store, make_original_files(), cache)
 

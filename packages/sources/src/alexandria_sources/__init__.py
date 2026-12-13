@@ -1,4 +1,4 @@
-"""File sources: adapters that implement alexandria_core.protocols.FileSource, one package per backend.
+"""File sources: one package per backend, each implementing FileSource and OriginalFiles from alexandria_core.
 
 Each backend's package has the same layout:
 
@@ -8,16 +8,26 @@ Each backend's package has the same layout:
 - `source.py`: the source class, with `changes(cursor)`, `download(file_id)` and `current_hash(file_id)`;
 - `__init__.py`: re-exports the public names.
 
-To add a backend, create such a package, then add its name to `SourceSettings.kind` and a case to `_build`.
+`settings.py` holds `SourceSettings`, which picks the backend (ALEXANDRIA_SOURCE_KIND).
+
+To add a backend, create such a package, then add its name to `SourceSettings.kind`, a case to `_build` and its
+errors to `ACCESS_ERRORS`.
 """
 
 from dataclasses import dataclass
 
+import httpx
+from botocore.exceptions import BotoCoreError, ClientError
+from dropbox.exceptions import DropboxException
+
 from alexandria_core.protocols import FileSource, OriginalFiles
-from alexandria_ingest.settings import SourceSettings
-from alexandria_ingest.sources.dropbox import DropboxSettings, DropboxSource, make_dropbox_client
-from alexandria_ingest.sources.s3 import S3Settings, S3Source, make_s3_bucket
-from alexandria_ingest.sources.sharepoint import SharePointSettings, SharePointSource, make_sharepoint_client
+from alexandria_sources.dropbox import DropboxSettings, DropboxSource, make_dropbox_client
+from alexandria_sources.s3 import S3Settings, S3Source, make_s3_bucket
+from alexandria_sources.settings import SourceSettings
+from alexandria_sources.sharepoint import GraphError, SharePointSettings, SharePointSource, make_sharepoint_client
+
+ACCESS_ERRORS = (DropboxException, BotoCoreError, ClientError, GraphError, httpx.HTTPError)
+"""What a source raises when it can't be reached or refuses access, whichever backend it is."""
 
 
 @dataclass(frozen=True)

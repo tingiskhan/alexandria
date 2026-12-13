@@ -12,10 +12,10 @@ import httpx
 from azure.core.exceptions import ClientAuthenticationError
 from azure.identity import ClientSecretCredential
 
-from alexandria_ingest.sources.sharepoint.errors import GraphError, ResyncRequiredError
-from alexandria_ingest.sources.sharepoint.items import file_hash
-from alexandria_ingest.sources.sharepoint.protocols import Credential
-from alexandria_ingest.sources.sharepoint.settings import SharePointSettings
+from alexandria_sources.sharepoint.errors import GraphError, ResyncRequiredError
+from alexandria_sources.sharepoint.items import file_hash
+from alexandria_sources.sharepoint.protocols import Credential
+from alexandria_sources.sharepoint.settings import SharePointSettings
 
 log = logging.getLogger(__name__)
 

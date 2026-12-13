@@ -6,7 +6,7 @@ from dropbox.exceptions import ApiError
 from dropbox.files import DeletedMetadata, FileMetadata
 
 from alexandria_core.models import FileChange
-from alexandria_ingest.sources.dropbox.protocols import DropboxClient
+from alexandria_sources.dropbox.protocols import DropboxClient
 
 log = logging.getLogger(__name__)
 

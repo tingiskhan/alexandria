@@ -8,7 +8,7 @@ import json
 from typing import Any
 
 from alexandria_core.models import FileChange
-from alexandria_ingest.sources.sharepoint import SharePointSource
+from alexandria_sources.sharepoint import SharePointSource
 
 from .fakes import ROOT, FakeGraph, file, page
 

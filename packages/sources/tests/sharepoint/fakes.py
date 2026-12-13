@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from alexandria_ingest.sources.sharepoint import ResyncRequiredError, SharePointSettings
+from alexandria_sources.sharepoint import ResyncRequiredError, SharePointSettings
 
 ROOT = {"id": "root", "name": "root", "root": {}, "folder": {"childCount": 1}}
 

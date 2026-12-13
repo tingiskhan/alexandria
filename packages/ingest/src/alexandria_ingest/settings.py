@@ -1,8 +1,8 @@
-"""Settings for ingest as a whole. Each source keeps its own settings class next to its code in `sources/`."""
+"""Settings for ingest as a whole. The file sources and their settings live in alexandria-sources."""
 
 import re
 from pathlib import PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated
 
 from docling.datamodel.base_models import FormatToExtensions, InputFormat
 from pydantic import Field, PositiveInt, field_validator
@@ -160,11 +160,3 @@ class MetadataSettings(BaseSettings):
         if "/" in folders:
             raise ValueError("a folder is required on the left of each '='")
         return folders
-
-
-class SourceSettings(BaseSettings):
-    """Which file source to sync from (ALEXANDRIA_SOURCE_*)."""
-
-    model_config = settings_config("ALEXANDRIA_SOURCE_")
-
-    kind: Literal["dropbox", "s3", "sharepoint"]  # which backend in alexandria_ingest.sources to sync from

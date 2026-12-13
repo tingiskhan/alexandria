@@ -34,21 +34,25 @@ Simplicity comes first. When two designs work, pick the one with fewer files, fe
 
 ## Packages
 
-The code is a uv workspace of five packages, split by dependency weight. The MCP server must not pull in Docling, and only the code that embeds pulls in PyTorch.
+The code is a uv workspace of six packages, split by dependency weight. The MCP server must not pull in Docling, and only the code that embeds pulls in PyTorch. The file sources are a package of their own because both ingest and the MCP server (for page images) read from them.
 
 ```text
 alexandria-core ◄── alexandria-embed ◄── alexandria-ingest ◄── alexandria-workflows
-       ▲                   ▲
-       └───────── alexandria-mcp
+   ▲   ▲               ▲                        │
+   │   └── alexandria-sources ◄─────────────────┤
+   │               ▲                            │
+   └───────── alexandria-mcp                    │
+       (and embed, sources)       (workflows also uses sources)
 ```
 
 | Package | Holds | Depends on |
 | --- | --- | --- |
 | `alexandria-core` | Models, protocols, schema, `PgStore`, hybrid search, the settings convention | SQLAlchemy, psycopg, pgvector, pydantic-settings |
 | `alexandria-embed` | `SentenceTransformerEmbedder`, `CrossEncoderReranker` | core, sentence-transformers (PyTorch) |
-| `alexandria-ingest` | Sources (S3, Dropbox), `DoclingExtractor`, `TranscriptExtractor`, `chunk_pages`, the pipeline steps, a CLI | core, embed, Docling, boto3, Dropbox SDK |
-| `alexandria-mcp` | The MCP server | core, embed, mcp |
-| `alexandria-workflows` | The Prefect flows and the ingest composition root | core, embed, ingest, Prefect |
+| `alexandria-sources` | The file sources (S3, Dropbox, SharePoint), `make_source`, `make_original_files` | core, boto3, Dropbox SDK, azure-identity, httpx |
+| `alexandria-ingest` | `DoclingExtractor`, `TranscriptExtractor`, `chunk_pages`, the pipeline steps, a CLI | core, embed, sources, Docling |
+| `alexandria-mcp` | The MCP server | core, embed, sources, mcp |
+| `alexandria-workflows` | The Prefect flows and the ingest composition root | core, embed, ingest, sources, Prefect |
 
 Only ingest writes to the database. The MCP server only reads, so a failed ingest run never breaks searching. The one exception is schema: on start it runs the migrations (`migrate`), so an upgraded server works before the next sync.
 

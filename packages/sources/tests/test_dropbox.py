@@ -15,7 +15,7 @@ from dropbox.files import (
 from pydantic import SecretStr, ValidationError
 
 from alexandria_core.models import FileChange
-from alexandria_ingest.sources.dropbox import DropboxSettings, DropboxSource, make_dropbox_client
+from alexandria_sources.dropbox import DropboxSettings, DropboxSource, make_dropbox_client
 
 
 @dataclass

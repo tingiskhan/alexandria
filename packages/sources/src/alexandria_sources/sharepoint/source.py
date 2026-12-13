@@ -6,9 +6,9 @@ from dataclasses import astuple
 from typing import Any
 
 from alexandria_core.models import FileChange
-from alexandria_ingest.sources.sharepoint.errors import ResyncRequiredError
-from alexandria_ingest.sources.sharepoint.items import Item, apply_entry, file_paths, paths
-from alexandria_ingest.sources.sharepoint.protocols import GraphClient
+from alexandria_sources.sharepoint.errors import ResyncRequiredError
+from alexandria_sources.sharepoint.items import Item, apply_entry, file_paths, paths
+from alexandria_sources.sharepoint.protocols import GraphClient
 
 log = logging.getLogger(__name__)
 

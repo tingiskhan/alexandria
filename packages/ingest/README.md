@@ -1,6 +1,6 @@
 # alexandria-ingest
 
-Turns documents (PDF, Word, PowerPoint, Excel, HTML, Markdown, text, images, transcripts) from a file source into searchable chunks in the document store:
+Turns documents (PDF, Word, PowerPoint, Excel, HTML, Markdown, text, images, transcripts) from a file source ([`alexandria-sources`](../sources/README.md)) into searchable chunks in the document store:
 
 ```text
 FileSource.changes ──► download ──► FormatRouter ──► chunk_pages ──► Embedder ──► DocumentStore.upsert_document
@@ -22,8 +22,7 @@ This package holds the steps only. Scheduling, retries and the composition root 
 | `crossref.py` | `CrossrefLookup`, the `BibliographyLookup` on Crossref's REST API. Failures are logged and return None, so they never stop an ingest. |
 | `chunk.py` | `chunk_pages` and `embedding_text`. Pure functions, no I/O. |
 | `boilerplate.py` | `strip_boilerplate`: drops running headers and a front-matter notice page from the chunker's input (not for transcripts). Pure functions, no I/O. |
-| `sources/` | One package per file source (settings, protocols, client, source), plus `make_source()`, which builds the configured one. |
-| `settings.py` | `ChunkSettings`, `BoilerplateSettings`, `ExtractSettings` (which file extensions to ingest), `MetadataSettings` and `SourceSettings`. Each source's settings sit next to the source itself. |
+| `settings.py` | `ChunkSettings`, `BoilerplateSettings`, `ExtractSettings` (which file extensions to ingest), and `MetadataSettings`. |
 | `doctags.py` | Keeps literal `<` in DocTags model output, which docling-core's parser would otherwise drop along with the text after it. |
 | `latex.py` | `normalize_math`: the stored maths convention, inline `\(...\)` and display `$$...$$` with no Markdown escapes inside. |
 | `katex.py` | `katex_error`: checks a formula with the vendored KaTeX, without Node. |
@@ -69,30 +68,7 @@ Transcripts (`doc_type` `transcript`) are never stripped: their pages are blocks
 
 ## Sources
 
-`ALEXANDRIA_SOURCE_KIND` picks the source. Run `alexandria-ingest check-source` to check access and see which files a sync would pick up.
-
-| Kind | Module | Change detection | `source_id` |
-| --- | --- | --- | --- |
-| `s3` | `sources/s3/` | Lists the prefix each run and compares it with the previous listing, which is stored as the cursor (`{key: etag}`) | Object key |
-| `dropbox` | `sources/dropbox/` | Dropbox's own cursor (`files/list_folder/continue`), with a full listing if the cursor is reset | `path_lower` (Dropbox reports deletions only by path) |
-| `sharepoint` | `sources/sharepoint/` | Microsoft Graph's delta feed on the drive, plus an id → (parent, name) map in the cursor to rebuild the paths the feed leaves out; a full listing if the delta link expires | Lower-cased path |
-
-The settings each source needs are listed in the [root README](../../README.md#configuration) and in [`.env.example`](../../.env.example).
-
-### Adding a source
-
-1. Create a package `sources/<name>/`, laid out like the existing ones:
-   - `settings.py`: a `<Name>Settings(BaseSettings)` class, with `model_config = settings_config("ALEXANDRIA_<NAME>_")`;
-   - `protocols.py`: the small Protocol the source needs from the vendor SDK or API, so tests can pass a fake (see `DropboxClient`, `ObjectStore` and `GraphClient`);
-   - `client.py`: the real implementation of that Protocol, and a factory that builds it from the settings;
-   - `source.py`: the source class, with `changes(cursor) -> (changes, new_cursor)`, `download(file_id) -> bytes`, and `current_hash(file_id) -> str | None` (the hash `changes` would report now, or None when the file is gone; the MCP server's page images use it with `download`, as `OriginalFiles`);
-   - `__init__.py`: re-exports of the public names.
-
-   Anything else gets its own module too, like SharePoint's `errors.py` and `items.py` (the id → path map).
-2. Add the name to `SourceSettings.kind`, and add a case to `make_source()` in `sources/__init__.py`.
-3. Catch the SDK's exceptions in `check_source` in `cli.py`.
-
-A source has two jobs: report every deletion and give each file a stable content hash. The pipeline takes care of the rest, including skipping unchanged files.
+The file sources are in [`alexandria-sources`](../sources/README.md). `ALEXANDRIA_SOURCE_KIND` picks one; run `alexandria-ingest check-source` to check access and see which files a sync would pick up.
 
 ## CLI
 
@@ -108,8 +84,8 @@ uv run --extra cpu alexandria-ingest sharepoint-libraries     # SharePoint only:
 ## Tests
 
 ```bash
-uv run --extra cu128 pytest packages/ingest              # unit tests, plus the RustFS integration test (needs Docker)
+uv run --extra cu128 pytest packages/ingest              # unit tests
 uv run --extra cu128 pytest packages/ingest -m gpu       # real Docling on tests/data/*.pdf
 ```
 
-`tests/fakes.py` has in-memory versions of every protocol, used by the pipeline tests. The source tests use fakes for the SDK clients, plus an integration test against a RustFS container. `test_extract.py` runs real Docling (`gpu`); `test_extract_wrapper.py` covers the extractor's own logic with a fake converter.
+`tests/fakes.py` has in-memory versions of every protocol, used by the pipeline tests. The CLI tests use a fake source; the sources' own tests are in alexandria-sources. `test_extract.py` runs real Docling (`gpu`); `test_extract_wrapper.py` covers the extractor's own logic with a fake converter.

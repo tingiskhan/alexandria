@@ -6,7 +6,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from alexandria_ingest.sources.s3.settings import S3Settings
+from alexandria_sources.s3.settings import S3Settings
 
 # HEAD responses have no body, so a missing object comes back as a bare 404.
 _NOT_FOUND = {"404", "NoSuchKey", "NotFound"}

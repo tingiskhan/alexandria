@@ -8,8 +8,8 @@ import pytest
 from azure.core.credentials import AccessToken
 from azure.core.exceptions import ClientAuthenticationError
 
-from alexandria_ingest.sources.sharepoint import GraphError, GraphHttpClient, ResyncRequiredError
-from alexandria_ingest.sources.sharepoint import client as graph_client
+from alexandria_sources.sharepoint import GraphError, GraphHttpClient, ResyncRequiredError
+from alexandria_sources.sharepoint import client as graph_client
 
 from .fakes import ROOT, page, settings
 

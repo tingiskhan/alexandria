@@ -3,10 +3,7 @@
 from collections import Counter
 from typing import Annotated
 
-import httpx
 import typer
-from botocore.exceptions import BotoCoreError, ClientError
-from dropbox.exceptions import DropboxException
 from dropbox.oauth import DropboxOAuth2FlowNoRedirect
 from pydantic import ValidationError
 
@@ -18,8 +15,8 @@ from alexandria_core.store import PgStore
 from alexandria_ingest.metadata import make_metadata_reader
 from alexandria_ingest.pipeline import duplicate_groups, formula_errors, read_stored_metadata, stored_content_digest
 from alexandria_ingest.settings import ExtractSettings, MetadataSettings, extension
-from alexandria_ingest.sources import make_source
-from alexandria_ingest.sources.sharepoint import GraphError, SharePointSettings, make_sharepoint_client
+from alexandria_sources import ACCESS_ERRORS, make_source
+from alexandria_sources.sharepoint import SharePointSettings, make_sharepoint_client
 
 app = typer.Typer(name="alexandria-ingest", no_args_is_help=True)
 
@@ -53,7 +50,7 @@ def check_source() -> None:
         raise typer.Exit(2) from error
     try:
         changes, _ = configured.source.changes(None)
-    except (DropboxException, BotoCoreError, ClientError, GraphError, httpx.HTTPError) as error:
+    except ACCESS_ERRORS as error:
         typer.echo(f"{configured.name}: access failed: {error}", err=True)
         raise typer.Exit(1) from error
 
@@ -171,7 +168,7 @@ def sharepoint_libraries() -> None:
         raise typer.Exit(2) from error
     try:
         libraries = make_sharepoint_client(settings).libraries()
-    except (GraphError, httpx.HTTPError) as error:
+    except ACCESS_ERRORS as error:
         typer.echo(f"{settings.site}: access failed: {error}", err=True)
         raise typer.Exit(1) from error
     for name, drive_id in libraries:
