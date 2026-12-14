@@ -213,3 +213,24 @@ def test_duplicates_are_not_searched(store: PgStore) -> None:
 
     assert [h.path for h in store.search(query("same paper", 0))] == ["/a.pdf"]
     assert store.search(query("same paper", 0, document_ids=(duplicate,))) == []
+
+
+def test_natural_question_matches_through_full_text(store: PgStore) -> None:
+    # The chunk holds only some of the question's words, and its vector is far from the query's: before, every word
+    # had to match, so the full-text list was empty and the chunk ranked below all 60 fillers.
+    add_doc(store, "a", [(f"filler chunk {i}", 1) for i in range(60)] + [("The deflated Sharpe ratio", 500)])
+
+    hits = store.search(query("How do I tell if my Sharpe ratio is real?", 1))
+
+    assert any(h.text == "The deflated Sharpe ratio" for h in hits)
+
+
+def test_chunks_with_more_query_words_rank_higher_in_full_text(store: PgStore) -> None:
+    # The 60 fillers fill the vector list, so the three candidates are ranked by full text alone.
+    fillers = [(f"filler chunk {i}", 1) for i in range(60)]
+    add_doc(store, "a", [*fillers, ("sharpe", 500), ("sharpe ratio deflated", 501), ("ratio", 502)])
+
+    hits = store.search(query("is the deflated sharpe ratio real", 1, limit=60))
+    ranked = [h.text for h in hits if "filler" not in h.text]
+
+    assert ranked[0] == "sharpe ratio deflated"

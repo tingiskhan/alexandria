@@ -6,6 +6,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import Connection, TextClause, bindparam, text
 
 from alexandria_core.db import EMBEDDING_DIMENSION, TS_CONFIG, document_metadata
+from alexandria_core.fulltext import fulltext_query
 from alexandria_core.models import DocumentFilter, SearchHit, SearchQuery
 
 CANDIDATES = 50
@@ -113,7 +114,7 @@ def hybrid_search(conn: Connection, query: SearchQuery) -> list[SearchHit]:
         {
             **filter_params,
             "qvec": query.embedding,
-            "qtext": query.text,
+            "qtext": fulltext_query(query.text),
             "cfg": TS_CONFIG,
             "model": query.model_name,
             "doc_ids": list(query.document_ids) if query.document_ids is not None else None,
