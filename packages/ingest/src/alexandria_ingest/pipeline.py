@@ -26,7 +26,7 @@ from alexandria_core.models import (
     Page,
     content_digest,
 )
-from alexandria_core.protocols import DocumentStore, Embedder, Extractor, FileSource
+from alexandria_core.protocols import DocumentStore, Embedder, Extractor, FileSource, SparseEmbedder
 from alexandria_ingest.boilerplate import BoilerplateRules, strip_boilerplate
 from alexandria_ingest.chunk import chunk_pages, embedding_text
 from alexandria_ingest.katex import katex_error
@@ -147,12 +147,16 @@ def embed_document(
     strip = boilerplate is not None and document.metadata.doc_type != "transcript"
     pages = strip_boilerplate(document.pages, boilerplate) if strip else document.pages
     chunks = chunk_pages(pages, max_tokens)
-    vectors = embedder.embed_documents([embedding_text(document.metadata.title, c) for c in chunks])
+    texts = [embedding_text(document.metadata.title, c) for c in chunks]
+    if isinstance(embedder, SparseEmbedder):
+        pairs = embedder.embed_documents_sparse(texts)
+    else:
+        pairs = [(v, None) for v in embedder.embed_documents(texts)]
     return IndexedDocument(
         document,
         tuple(
-            EmbeddedChunk(chunk=c, embedding=v, model_name=embedder.model_name)
-            for c, v in zip(chunks, vectors, strict=True)
+            EmbeddedChunk(chunk=c, embedding=v, model_name=embedder.model_name, sparse=s)
+            for c, (v, s) in zip(chunks, pairs, strict=True)
         ),
     )
 

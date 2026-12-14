@@ -60,7 +60,7 @@ def servers(monkeypatch: pytest.MonkeyPatch, schema_steps: list[tuple[str, Engin
     monkeypatch.setenv("ALEXANDRIA_DATABASE_URL", "postgresql+psycopg://user:secret@db/alexandria")
     monkeypatch.delenv("ALEXANDRIA_RERANK_MODEL", raising=False)
     monkeypatch.delenv("ALEXANDRIA_MCP_PAGE_IMAGES", raising=False)
-    monkeypatch.setattr(module, "SentenceTransformerEmbedder", FakeEmbedder)
+    monkeypatch.setattr(module, "make_embedder", FakeEmbedder)
     monkeypatch.setattr(module, "CrossEncoderReranker", FakeReranker)
     built: list[FakeServer] = []
 

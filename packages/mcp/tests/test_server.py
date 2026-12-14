@@ -15,7 +15,7 @@ from alexandria_core.models import DocumentFilter, DocumentMetadata, DocumentSum
 from alexandria_mcp.page_images import OriginalCache, PageImages
 from alexandria_mcp.server import MAX_OUTPUT_CHARS, build_server
 
-from .fakes import FakeEmbedder, FakeOriginals, FakeReranker, FakeStore
+from .fakes import FakeEmbedder, FakeOriginals, FakeReranker, FakeSparseEmbedder, FakeStore
 
 pytestmark = pytest.mark.anyio
 
@@ -82,6 +82,16 @@ async def test_search_passes_query_filter_and_limit_to_store() -> None:
     [query] = store.queries
     assert (query.text, query.document_ids, query.limit, query.model_name) == ("revenue", (3, 4), 5, "fake-embedder")
     assert query.embedding == FakeEmbedder().embed_query("revenue")
+    assert query.sparse is None
+
+
+async def test_search_passes_the_query_sparse_weights_when_the_embedder_has_them() -> None:
+    store = FakeStore()
+
+    await build_server(store, FakeSparseEmbedder()).call_tool("search", {"query": "revenue"})
+
+    [query] = store.queries
+    assert (query.embedding, query.sparse) == FakeSparseEmbedder().embed_query_sparse("revenue")
 
 
 async def test_search_without_filter_searches_everything() -> None:

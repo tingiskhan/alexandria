@@ -136,6 +136,8 @@ Stored Markdown has one maths convention: inline `\(...\)`, display `$$...$$`, w
 
 `SentenceTransformerEmbedder` loads a pinned model and revision (BGE-M3 by default), applies the model's query and document prompts if it defines any, and L2-normalises vectors so cosine distance works. Ingest embeds on the GPU in batches; the MCP server embeds queries on the CPU, which is fast enough for short text. Both must use the same model and revision.
 
+`make_embedder` also looks for the model's sparse head (`sparse_linear.pt`, which BGE-M3 ships) at the same revision. If it is there, it returns a `SparseHeadEmbedder`, which gets dense and sparse output from one forward pass: each token's weight is `relu(W·h + b)` over its last hidden state, a token that repeats keeps its highest weight, special tokens are dropped, and at most 1,000 weights are kept (pgvector's HNSW limit for `sparsevec`). The model learned these weights, so filler words like "how" or "the" get almost none and no stopword list is needed. Weights are keyed by tokenizer id, so the column's dimension is BGE-M3's vocabulary size (250,002); `check_dimensions` refuses a model whose vocabulary differs. A model without a sparse head gives dense vectors only, and search then falls back to vector plus full-text.
+
 ### Orchestration
 
 `alexandria-workflows` serves two Prefect deployments, `sync` and `reindex`, without schedules: runs are started from the Prefect UI, the CLI, or an automation. Each deployment allows one run at a time, because overlapping syncs would compete for the GPU and race on the cursor.
@@ -144,12 +146,13 @@ The listing and each file's three steps are separate Prefect tasks with their ow
 
 ## Retrieval
 
-Hybrid search runs in one SQL statement. Vector similarity and full-text search each return their top 50 chunks, and the two lists are merged with Reciprocal Rank Fusion (`score = Σ 1 / (60 + rank)`).
+Hybrid search runs in one SQL statement. Vector similarity, learned-sparse similarity and full-text search each return their top 50 chunks, and the three lists are merged with Reciprocal Rank Fusion (`score = Σ 1 / (60 + rank)`).
 
-- **Why hybrid:** embeddings miss exact terms (names, codes, numbers), and full-text search misses paraphrases. RRF combines ranks, so the two scores never need to be on the same scale.
+- **Why hybrid:** embeddings miss exact terms (names, codes, numbers), and keyword search misses paraphrases. RRF combines ranks, so the scores never need to be on the same scale.
+- **Learned sparse:** the query's sparse weights are matched against each chunk's by inner product (`sparse <#> :qsparse`, HNSW with `sparsevec_ip_ops`). Unlike full-text search, which ANDs every word of the query, this scores a natural-language question by the words that matter, weighted by the model. Chunks stored before migration `0004` have no sparse weights until `reindex` runs; they are still found by the other two lists.
 - **Filters:** the optional `document_ids` and the `DocumentFilter` on `SearchQuery` (case-insensitive `path_prefix`, `doc_type`, inclusive `year_from` / `year_to`) are applied inside both candidate lists, not after fusion, so a filtered search still gets full candidate lists and fills its limit when enough chunks match. The `DocumentFilter` becomes `document_id IN (SELECT id FROM documents WHERE …)`; only the conditions a query sets are added, from fixed SQL fragments with bound values (`LIKE` wildcards in the prefix are escaped). pgvector's `hnsw.iterative_scan` keeps a filtered HNSW scan going until it has enough rows (pgvector 0.8 or newer); for a selective filter Postgres may instead scan the matching documents' chunks exactly, which is cheap. `list_documents` filters in SQL with the same conditions.
 - **No indexes on `documents.doc_type` or `year`:** the filter subquery reads the `documents` table, which has one row per file (thousands, not millions), so a sequential scan is cheap; the join into `chunks` uses the existing `chunks.document_id` index. Revisit if the library grows by orders of magnitude.
-- **Full-text query:** `websearch_to_tsquery`, so the agent can use quotes and `-exclude`.
+- **Full-text query:** `websearch_to_tsquery`, so the agent can use quotes and `-exclude`. It is kept beside the sparse list for those operators and for exact strings the tokenizer splits into pieces.
 - **Optional reranking:** with `ALEXANDRIA_RERANK_MODEL` set (off by default), the MCP server asks for the top 50 fused hits (`ALEXANDRIA_RERANK_CANDIDATES`, or the requested limit if larger), scores each chunk's text against the query with a cross-encoder (`Reranker`, implemented by `CrossEncoderReranker` in `alexandria-embed`), and returns the best `limit` by that score. Search filters go into the candidate query, so every reranked candidate already matches them. It runs on the same device as the query embedder. Off, the RRF order is returned unchanged. Measure it on your own queries before turning it on: it costs one cross-encoder pass over the candidates per search.
 
 ## MCP server

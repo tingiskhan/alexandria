@@ -11,7 +11,7 @@ from alexandria_core.db import Base
 from alexandria_core.models import DocumentMetadata
 from alexandria_core.store import PgStore
 
-HEAD = "0003_duplicate_detection"
+HEAD = "0004_sparse_vectors"
 
 # The schema as the first release's `init_schema` (create_all) made it, before the metadata columns.
 FIRST_RELEASE = """

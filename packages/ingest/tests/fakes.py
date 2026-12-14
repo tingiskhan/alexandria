@@ -225,3 +225,15 @@ class FakeBibliographyLookup:
     def lookup(self, doi: str) -> DocumentMetadata | None:
         self.asked.append(doi)
         return self.known.get(doi)
+
+
+class FakeSparseEmbedder(FakeEmbedder):
+    """Also gives each text a sparse weight per distinct word length."""
+
+    sparse_dimension = 100
+
+    def embed_documents_sparse(self, texts: Sequence[str]) -> list[tuple[list[float], dict[int, float]]]:
+        return [self.embed_query_sparse(t) for t in texts]
+
+    def embed_query_sparse(self, text: str) -> tuple[list[float], dict[int, float]]:
+        return self.embed_query(text), {len(w): 1.0 for w in text.split()}

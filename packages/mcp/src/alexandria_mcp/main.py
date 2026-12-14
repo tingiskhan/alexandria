@@ -5,12 +5,12 @@ from typing import Annotated
 
 import typer
 
-from alexandria_core.db import EMBEDDING_DIMENSION, make_engine, wait_for_database
+from alexandria_core.db import make_engine, wait_for_database
 from alexandria_core.migrate import migrate
 from alexandria_core.protocols import DocumentStore
 from alexandria_core.settings import DatabaseSettings
 from alexandria_core.store import PgStore
-from alexandria_embed.embedder import SentenceTransformerEmbedder
+from alexandria_embed.embedder import check_dimensions, make_embedder
 from alexandria_embed.reranker import CrossEncoderReranker
 from alexandria_embed.settings import EmbeddingSettings, RerankSettings
 from alexandria_mcp.page_images import OriginalCache, PageImages
@@ -38,11 +38,11 @@ def build_retrieval() -> Retrieval:
     """
     database, embedding, rerank = DatabaseSettings(), EmbeddingSettings(), RerankSettings()
     # Queries are short, so the CPU is fast enough and the GPU stays free for ingest.
-    embedder = SentenceTransformerEmbedder(embedding.model, embedding.revision, device="cpu")
-    if embedder.dimension != EMBEDDING_DIMENSION:
-        raise SystemExit(
-            f"{embedder.model_name} has {embedder.dimension} dimensions; the schema has {EMBEDDING_DIMENSION}"
-        )
+    embedder = make_embedder(embedding.model, embedding.revision, device="cpu")
+    try:
+        check_dimensions(embedder)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     # The reranker runs on the same device as the embedder.
     reranker = CrossEncoderReranker(rerank.model, rerank.revision, device="cpu") if rerank.enabled else None
     engine = make_engine(database.url.get_secret_value())
