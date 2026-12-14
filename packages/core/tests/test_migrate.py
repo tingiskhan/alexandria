@@ -128,6 +128,10 @@ def test_downgrades_to_base_and_upgrades_again(database: Engine) -> None:
     migrate.migrate(database)
 
     migrate.downgrade(database, "-1")
+    assert version(database) == "0003_duplicate_detection"
+    assert "sparse" not in {c["name"] for c in inspect(database).get_columns("chunks")}
+
+    migrate.downgrade(database, "-1")
     assert version(database) == "0002_document_metadata"
     assert "content_digest" not in {c["name"] for c in inspect(database).get_columns("documents")}
 
@@ -141,7 +145,7 @@ def test_downgrades_to_base_and_upgrades_again(database: Engine) -> None:
 
 
 def test_upgrades_step_by_step(database: Engine) -> None:
-    for revision in ("0001_initial_schema", "0002_document_metadata", HEAD):
+    for revision in ("0001_initial_schema", "0002_document_metadata", "0003_duplicate_detection", HEAD):
         migrate.migrate(database, revision)
         assert version(database) == revision
 
@@ -153,7 +157,9 @@ def test_upgrades_step_by_step(database: Engine) -> None:
     [
         pytest.param((FIRST_RELEASE,), "0001_initial_schema", id="first release"),
         pytest.param((FIRST_RELEASE, METADATA_COLUMNS), "0002_document_metadata", id="metadata columns"),
-        pytest.param((FIRST_RELEASE, METADATA_COLUMNS, DUPLICATE_COLUMNS), HEAD, id="every column"),
+        pytest.param(
+            (FIRST_RELEASE, METADATA_COLUMNS, DUPLICATE_COLUMNS), "0003_duplicate_detection", id="every column"
+        ),
     ],
 )
 def test_a_database_from_before_migrations_is_stamped_and_upgraded(
@@ -203,6 +209,7 @@ def test_migrations_need_a_connection() -> None:
 def test_revision_ids_are_listed_newest_first() -> None:
     assert migrate.revision_ids(migrate.alembic_config()) == [
         HEAD,
+        "0003_duplicate_detection",
         "0002_document_metadata",
         "0001_initial_schema",
     ]

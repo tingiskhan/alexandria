@@ -81,7 +81,7 @@ def test_autogenerate_finds_nothing_to_do_at_head(
     result = CliRunner().invoke(app, ["revision", "-m", "nothing", "--autogenerate"])
 
     assert result.exit_code == 0, result.output
-    written = (scripts / "0004_nothing.py").read_text()
+    written = (scripts / "0005_nothing.py").read_text()
     assert "op." not in written  # the models and the migrations agree
 
 

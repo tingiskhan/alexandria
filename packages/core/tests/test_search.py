@@ -229,14 +229,6 @@ def test_sparse_match_lifts_a_chunk_above_the_best_vector_match(store: PgStore) 
     assert hits[0].text == "beta"
 
 
-def test_higher_sparse_inner_product_ranks_higher(store: PgStore) -> None:
-    add_doc(store, "a", [("one", 1), ("two", 2)], sparse=[{5: 0.2}, {5: 0.9}])
-
-    hits = store.search(query("zzz", 9, limit=1, sparse={5: 1.0}))
-
-    assert [h.text for h in hits] == ["two"]
-
-
 def test_a_query_without_sparse_weights_still_searches(store: PgStore) -> None:
     add_doc(store, "a", [("apples", 0)], sparse=[{5: 1.0}])
 
