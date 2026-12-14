@@ -1,17 +1,20 @@
-"""Hybrid search: vector and full-text candidates fused with Reciprocal Rank Fusion, in one SQL statement."""
+"""Hybrid search: vector, learned-sparse and full-text candidates fused with Reciprocal Rank Fusion, in one query."""
 
 from functools import cache
 
-from pgvector.sqlalchemy import Vector
+from pgvector import SparseVector
+from pgvector.sqlalchemy import SPARSEVEC, Vector
 from sqlalchemy import Connection, TextClause, bindparam, text
 
-from alexandria_core.db import EMBEDDING_DIMENSION, TS_CONFIG, document_metadata
+from alexandria_core.db import EMBEDDING_DIMENSION, SPARSE_DIMENSION, TS_CONFIG, document_metadata
 from alexandria_core.models import DocumentFilter, SearchHit, SearchQuery
 
 CANDIDATES = 50
 RRF_K = 60
 
-# Vector and full-text candidates (top 50 each), fused with Reciprocal Rank Fusion.
+# Vector, sparse and full-text candidates (top 50 each), fused with Reciprocal Rank Fusion.
+# Sparse candidates rank by inner product of learned token weights (`<#>` is its negation); the list is empty when
+# the query has no sparse weights (:qsparse IS NULL) and leaves out chunks stored without them.
 # Ranks are numbered outside the LIMITed subqueries so the HNSW and GIN indexes can stop early.
 # The document filters sit inside both subqueries, so a filtered search still gets full candidate lists and `:k`
 # matching hits when that many exist. /*documents*/ is replaced by the `documents` conditions a query sets, if any.
@@ -27,6 +30,19 @@ _HYBRID_TEMPLATE = """
         ORDER BY distance
         LIMIT :candidates
       ) v
+    ), sp AS (
+      SELECT id, row_number() OVER (ORDER BY distance) AS r
+      FROM (
+        SELECT id, sparse <#> :qsparse AS distance
+        FROM chunks
+        WHERE CAST(:qsparse AS sparsevec) IS NOT NULL
+          AND sparse IS NOT NULL
+          AND model_name = :model
+          AND (CAST(:doc_ids AS integer[]) IS NULL OR document_id = ANY(CAST(:doc_ids AS integer[])))
+          /*documents*/
+        ORDER BY distance
+        LIMIT :candidates
+      ) s
     ), fts AS (
       SELECT id, row_number() OVER (ORDER BY rank DESC) AS r
       FROM (
@@ -41,7 +57,7 @@ _HYBRID_TEMPLATE = """
       ) f
     ), fused AS (
       SELECT id, sum(1.0 / (:rrf_k + r)) AS score
-      FROM (SELECT * FROM vec UNION ALL SELECT * FROM fts) u
+      FROM (SELECT * FROM vec UNION ALL SELECT * FROM sp UNION ALL SELECT * FROM fts) u
       GROUP BY id
       ORDER BY score DESC
       LIMIT :k
@@ -97,7 +113,9 @@ def _hybrid_sql(conditions: tuple[str, ...]) -> TextClause:
     where = " AND ".join(conditions)
     document_filter = f"AND document_id IN (SELECT id FROM documents WHERE {where})" if conditions else ""  # noqa: S608
     statement = text(_HYBRID_TEMPLATE.replace("/*documents*/", document_filter))
-    return statement.bindparams(bindparam("qvec", type_=Vector(EMBEDDING_DIMENSION)))
+    return statement.bindparams(
+        bindparam("qvec", type_=Vector(EMBEDDING_DIMENSION)), bindparam("qsparse", type_=SPARSEVEC(SPARSE_DIMENSION))
+    )
 
 
 def hybrid_search(conn: Connection, query: SearchQuery) -> list[SearchHit]:
@@ -113,6 +131,7 @@ def hybrid_search(conn: Connection, query: SearchQuery) -> list[SearchHit]:
         {
             **filter_params,
             "qvec": query.embedding,
+            "qsparse": SparseVector(query.sparse, SPARSE_DIMENSION) if query.sparse else None,
             "qtext": query.text,
             "cfg": TS_CONFIG,
             "model": query.model_name,

@@ -11,7 +11,7 @@ S3/Dropbox ──► alexandria-workflows (Prefect) → alexandria-ingest ──
 ```
 
 - **Extraction** with [Docling](https://github.com/docling-project/docling): per-page Markdown, OCR for scanned pages, tables kept as Markdown tables.
-- **Hybrid search**: vector similarity (BGE-M3 by default) and Postgres full-text search, fused with Reciprocal Rank Fusion, so both paraphrases and exact terms (names, codes, numbers) are found.
+- **Hybrid search**: vector similarity and learned sparse term weights (both from BGE-M3 by default, in one pass) plus Postgres full-text search, fused with Reciprocal Rank Fusion, so both paraphrases and exact terms (names, codes, numbers) are found without a stopword list. After upgrading, run `reindex` once to compute sparse weights for documents already stored.
 - **Citable answers**: every hit carries its document and page range, and the agent can read whole pages to quote them.
 - **Incremental sync**: only new and changed files are processed, deleted files leave the index, and a file that fails is retried on the next run.
 

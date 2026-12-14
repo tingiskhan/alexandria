@@ -1,7 +1,7 @@
 """The interfaces between packages. Code depends on these, never on a concrete adapter, so tests can pass fakes."""
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from alexandria_core.models import (
     Document,
@@ -69,6 +69,25 @@ class Embedder(Protocol):
 
     def embed_query(self, text: str) -> list[float]:
         """Embed a search query. May differ from `embed_documents` for models with a query prompt."""
+        ...
+
+
+@runtime_checkable
+class SparseEmbedder(Embedder, Protocol):
+    """An `Embedder` whose model also yields learned sparse weights, from the same forward pass as the vectors.
+
+    Weights map a token id to a non-negative weight; frequent, uninformative tokens get weights near zero, so they
+    need no stopword list. Lexical relevance is the inner product of a query's and a passage's weights.
+    """
+
+    sparse_dimension: int  # the size of the token vocabulary the weights index
+
+    def embed_documents_sparse(self, texts: Sequence[str]) -> list[tuple[list[float], dict[int, float]]]:
+        """Embed passages for storage: one (vector, sparse weights) pair per text."""
+        ...
+
+    def embed_query_sparse(self, text: str) -> tuple[list[float], dict[int, float]]:
+        """Embed a search query: its vector and sparse weights."""
         ...
 
 

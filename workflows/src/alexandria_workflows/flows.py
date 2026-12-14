@@ -15,13 +15,13 @@ from prefect.exceptions import ObjectAlreadyExists
 from prefect.types.entrypoint import EntrypointType
 from prefect.workers.process import ProcessWorker
 
-from alexandria_core.db import EMBEDDING_DIMENSION, make_engine, wait_for_database
+from alexandria_core.db import make_engine, wait_for_database
 from alexandria_core.migrate import migrate
 from alexandria_core.models import DocumentSummary, FileChange
 from alexandria_core.protocols import DocumentStore, Embedder, Extractor, FileSource
 from alexandria_core.settings import DatabaseSettings
 from alexandria_core.store import PgStore
-from alexandria_embed.embedder import SentenceTransformerEmbedder
+from alexandria_embed.embedder import check_dimensions, make_embedder
 from alexandria_embed.settings import EmbeddingSettings
 from alexandria_ingest.boilerplate import BoilerplateRules
 from alexandria_ingest.extract import make_extractor
@@ -69,11 +69,8 @@ def build_pipeline() -> Pipeline:
     engine = make_engine(database.url.get_secret_value())
     wait_for_database(engine)
     migrate(engine)
-    embedder = SentenceTransformerEmbedder(embedding.model, embedding.revision, batch_size=embedding.batch_size)
-    if embedder.dimension != EMBEDDING_DIMENSION:
-        raise ValueError(
-            f"{embedder.model_name} has {embedder.dimension} dimensions; the schema has {EMBEDDING_DIMENSION}"
-        )
+    embedder = make_embedder(embedding.model, embedding.revision, batch_size=embedding.batch_size)
+    check_dimensions(embedder)
     return Pipeline(
         source_name=cursor_key(source.name, extract.formats),
         source=source.source,

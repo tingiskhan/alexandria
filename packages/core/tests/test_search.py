@@ -24,6 +24,7 @@ def add_doc(
     model: str = MODEL,
     path: str | None = None,
     metadata: DocumentMetadata | None = None,
+    sparse: list[dict[int, float] | None] | None = None,
 ) -> int:
     """Store a document whose chunks are (text, one-hot vector index) pairs; return its id."""
     doc = Document(
@@ -38,8 +39,9 @@ def add_doc(
             chunk=Chunk(page_start=1, page_end=1, section="S", text=text),
             embedding=vector(index),
             model_name=model,
+            sparse=weights,
         )
-        for text, index in chunks
+        for (text, index), weights in zip(chunks, sparse or [None] * len(chunks), strict=True)
     ]
     store.upsert_document(doc, embedded)
     return next(d.id for d in store.list_documents() if d.path == doc.path)
@@ -49,8 +51,10 @@ def query(
     text: str,
     index: int,
     document_ids: tuple[int, ...] | None = None,
+    *,
     limit: int = 10,
     filters: DocumentFilter | None = None,
+    sparse: dict[int, float] | None = None,
 ) -> SearchQuery:
     return SearchQuery(
         text=text,
@@ -59,6 +63,7 @@ def query(
         document_ids=document_ids,
         filters=filters or DocumentFilter(),
         limit=limit,
+        sparse=sparse,
     )
 
 
@@ -213,3 +218,18 @@ def test_duplicates_are_not_searched(store: PgStore) -> None:
 
     assert [h.path for h in store.search(query("same paper", 0))] == ["/a.pdf"]
     assert store.search(query("same paper", 0, document_ids=(duplicate,))) == []
+
+
+def test_sparse_match_lifts_a_chunk_above_the_best_vector_match(store: PgStore) -> None:
+    add_doc(store, "a", [("alpha", 1), ("beta", 2), ("gamma", 3)], sparse=[None, {42: 0.9, 7: 0.2}, None])
+
+    # No chunk contains "zzz"; alpha is the nearest vector, only beta shares a sparse token.
+    hits = store.search(query("zzz", 1, limit=3, sparse={42: 1.0}))
+
+    assert hits[0].text == "beta"
+
+
+def test_a_query_without_sparse_weights_still_searches(store: PgStore) -> None:
+    add_doc(store, "a", [("apples", 0)], sparse=[{5: 1.0}])
+
+    assert [h.text for h in store.search(query("apples", 0))] == ["apples"]

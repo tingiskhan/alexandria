@@ -41,7 +41,7 @@ def test_history_lists_the_revisions() -> None:
 
     assert result.exit_code == 0, result.output
     lines = result.stdout.splitlines()
-    assert lines[0].startswith("0002_document_metadata -> 0003_duplicate_detection (head), Duplicate detection")
+    assert lines[0].startswith("0003_duplicate_detection -> 0004_sparse_vectors (head), Learned sparse vectors")
     assert lines[-1].startswith("<base> -> 0001_initial_schema, Initial schema")
 
 
@@ -53,10 +53,10 @@ def test_upgrade_current_and_downgrade(monkeypatch: pytest.MonkeyPatch, database
     assert runner.invoke(app, ["upgrade", "0002_document_metadata"]).exit_code == 0
     assert version(database) == "0002_document_metadata"
     assert runner.invoke(app, ["upgrade"]).exit_code == 0
-    assert version(database) == "0003_duplicate_detection"
+    assert version(database) == "0004_sparse_vectors"
     current = runner.invoke(app, ["current"])
     assert current.exit_code == 0, current.output
-    assert "0003_duplicate_detection (head)" in current.stdout
+    assert "0004_sparse_vectors (head)" in current.stdout
     assert runner.invoke(app, ["downgrade", "base"]).exit_code == 0
     assert version(database) is None
 
@@ -65,10 +65,10 @@ def test_revision_is_numbered_after_the_newest(scripts: Path) -> None:
     result = CliRunner().invoke(app, ["revision", "-m", "Add tags"])
 
     assert result.exit_code == 0, result.output
-    written = (scripts / "0004_add_tags.py").read_text()
+    written = (scripts / "0005_add_tags.py").read_text()
     assert '"""Add tags.' in written
-    assert 'revision: str = "0004_add_tags"' in written
-    assert 'down_revision: str | None = "0003_duplicate_detection"' in written
+    assert 'revision: str = "0005_add_tags"' in written
+    assert 'down_revision: str | None = "0004_sparse_vectors"' in written
 
 
 @pytest.mark.integration
@@ -81,7 +81,7 @@ def test_autogenerate_finds_nothing_to_do_at_head(
     result = CliRunner().invoke(app, ["revision", "-m", "nothing", "--autogenerate"])
 
     assert result.exit_code == 0, result.output
-    written = (scripts / "0004_nothing.py").read_text()
+    written = (scripts / "0005_nothing.py").read_text()
     assert "op." not in written  # the models and the migrations agree
 
 

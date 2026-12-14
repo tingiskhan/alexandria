@@ -83,11 +83,16 @@ class Chunk:
 
 @dataclass(frozen=True)
 class EmbeddedChunk:
-    """A chunk with its vector and the model that made it. Search only compares vectors from the same model."""
+    """A chunk with its vector and the model that made it. Search only compares vectors from the same model.
+
+    `sparse` holds the model's learned per-token weights (token id → weight) when it has a sparse head, as BGE-M3
+    does; None when it doesn't.
+    """
 
     chunk: Chunk
     embedding: list[float]
     model_name: str
+    sparse: dict[int, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -116,7 +121,7 @@ class DocumentFilter:
 
 @dataclass(frozen=True)
 class SearchQuery:
-    """A hybrid search: `text` drives full-text search, `embedding` vector search."""
+    """A hybrid search: `text` drives full-text search, `embedding` vector search, `sparse` learned-sparse search."""
 
     text: str
     embedding: list[float]
@@ -124,6 +129,7 @@ class SearchQuery:
     document_ids: tuple[int, ...] | None = None  # None searches every document
     filters: DocumentFilter = DocumentFilter()  # applied together with document_ids
     limit: int = 10
+    sparse: dict[int, float] | None = None  # the query's sparse weights; None skips sparse search
 
 
 @dataclass(frozen=True)

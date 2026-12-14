@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from alexandria_core.models import DocumentFilter, SearchHit, SearchQuery
-from alexandria_core.protocols import DocumentStore, Embedder, Reranker
+from alexandria_core.protocols import DocumentStore, Embedder, Reranker, SparseEmbedder
 from alexandria_core.rerank import rerank
 
 RERANK_CANDIDATES = 50
@@ -46,10 +46,15 @@ class Retrieval:
             The hits. With a reranker, more candidates are fetched; the filters go into that query, so every
             candidate already matches them.
         """
+        if isinstance(self.embedder, SparseEmbedder):
+            embedding, sparse = self.embedder.embed_query_sparse(query)
+        else:
+            embedding, sparse = self.embedder.embed_query(query), None
         hits = self.store.search(
             SearchQuery(
                 text=query,
-                embedding=self.embedder.embed_query(query),
+                embedding=embedding,
+                sparse=sparse,
                 model_name=self.embedder.model_name,
                 document_ids=tuple(document_ids) if document_ids else None,
                 filters=filters or DocumentFilter(),
