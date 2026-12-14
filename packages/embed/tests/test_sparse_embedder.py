@@ -1,11 +1,13 @@
 """SparseHeadEmbedder's and make_embedder's own logic, with a fake model and hub. test_embedder.py covers BGE-M3."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import torch
-from huggingface_hub.errors import EntryNotFoundError
+from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 
 from alexandria_core.db import EMBEDDING_DIMENSION, MAX_SPARSE_NONZERO, SPARSE_DIMENSION
 from alexandria_embed import embedder as module
@@ -129,15 +131,35 @@ def test_sparse_dimension_is_the_vocabulary_size() -> None:
     assert sparse_embedder().sparse_dimension == 10
 
 
-def test_make_embedder_without_a_sparse_head_is_dense_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing(*args: Any, **kwargs: Any) -> str:
-        raise EntryNotFoundError("no sparse_linear.pt")
+def raising(error: Exception) -> Callable[..., str]:
+    def download(*args: Any, **kwargs: Any) -> str:
+        raise error
 
-    monkeypatch.setattr(module, "hf_hub_download", missing)
+    return download
+
+
+def test_make_embedder_without_a_sparse_head_is_dense_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = httpx.Response(404, request=httpx.Request("GET", "https://huggingface.co"))
+    monkeypatch.setattr(module, "hf_hub_download", raising(RemoteEntryNotFoundError("404", response=response)))
 
     embedder = make_embedder("some/model", "abc123", device="cpu", batch_size=8)
 
     assert type(embedder) is SentenceTransformerEmbedder
+
+
+def test_offline_with_the_head_known_missing_is_dense_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module, "hf_hub_download", raising(LocalEntryNotFoundError("offline")))
+    monkeypatch.setattr(module, "try_to_load_from_cache", lambda *args, **kwargs: object())  # hub said: no such file
+
+    assert type(make_embedder("some/model", "abc123")) is SentenceTransformerEmbedder
+
+
+def test_offline_without_knowing_about_the_head_refuses_to_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module, "hf_hub_download", raising(LocalEntryNotFoundError("offline")))
+    monkeypatch.setattr(module, "try_to_load_from_cache", lambda *args, **kwargs: None)
+
+    with pytest.raises(RuntimeError, match=r"Can't tell whether some/model@abc123 has a sparse head"):
+        make_embedder("some/model", "abc123")
 
 
 def test_make_embedder_loads_the_sparse_head_from_the_same_revision(

@@ -9,8 +9,8 @@ from collections.abc import Mapping, Sequence
 from typing import cast
 
 import torch
-from huggingface_hub import hf_hub_download
-from huggingface_hub.errors import EntryNotFoundError
+from huggingface_hub import hf_hub_download, try_to_load_from_cache
+from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 from sentence_transformers import SentenceTransformer
 
 from alexandria_core.db import EMBEDDING_DIMENSION, MAX_SPARSE_NONZERO, SPARSE_DIMENSION
@@ -130,15 +130,32 @@ def make_embedder(
         batch_size: How many texts to embed at once.
 
     Returns:
-        The embedder. Without a sparse head (or offline without it cached), search uses vectors and full text only.
+        The embedder. Without a sparse head, search uses vectors and full text only.
+
+    Raises:
+        RuntimeError: If the hub can't be reached and the cache can't say whether the model has a sparse head, so
+            a model that has one would silently lose it.
     """
     try:
         path = hf_hub_download(model_name, SPARSE_HEAD_FILE, revision=revision)
-    except EntryNotFoundError:
-        log.info("%s has no %s; embedding dense vectors only", model_name, SPARSE_HEAD_FILE)
-        return SentenceTransformerEmbedder(model_name, revision, device=device, batch_size=batch_size)
+    except RemoteEntryNotFoundError:
+        return _dense_only(model_name, revision, device, batch_size)
+    except LocalEntryNotFoundError as error:
+        # Offline. The cache remembers a file the hub said was missing; anything else is unknown.
+        cached = try_to_load_from_cache(model_name, SPARSE_HEAD_FILE, revision=revision)
+        if cached is not None and not isinstance(cached, str):
+            return _dense_only(model_name, revision, device, batch_size)
+        raise RuntimeError(
+            f"Can't tell whether {model_name}@{revision} has a sparse head ({SPARSE_HEAD_FILE}): the Hugging Face hub "
+            "can't be reached and the cache doesn't have it. Go online once to cache it, then run offline again."
+        ) from error
     head = torch.load(path, map_location="cpu", weights_only=True)
     return SparseHeadEmbedder(model_name, revision, head, device=device, batch_size=batch_size)
+
+
+def _dense_only(model_name: str, revision: str, device: str | None, batch_size: int) -> SentenceTransformerEmbedder:
+    log.info("%s has no %s; embedding dense vectors only", model_name, SPARSE_HEAD_FILE)
+    return SentenceTransformerEmbedder(model_name, revision, device=device, batch_size=batch_size)
 
 
 def check_dimensions(embedder: SentenceTransformerEmbedder) -> None:
