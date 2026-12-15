@@ -314,7 +314,15 @@ Adding the same page again fetches it and replaces the snapshot only if the arti
 uv run --extra cu128 alexandria-workflows add-url https://www.youtube.com/watch?v=dQw4w9WgXcQ
 ```
 
-Captions are fetched with yt-dlp; the video itself is not downloaded and nothing is transcribed. The uploader's captions in `ALEXANDRIA_EXTRACT_CAPTIONS_LANGUAGE` (`en`, which also takes `en-GB` and the like) are preferred, else YouTube's automatic captions, but only when the video is spoken in that language: YouTube's machine translations are never used. The captions are stored as a [transcript](#transcripts), of type `transcript`, under `/web/youtube.com/<video id>`, with the video's title, its channel as author and its upload year, so `.vtt` must be among `ALEXANDRIA_EXTRACT_FORMATS` (it is by default). Its `source_id` is `https://www.youtube.com/watch?v=<id>` whichever form of link was added, and page N starts at minute (N−1)×5, so `…&t=<seconds>` links to a cited passage. A video without captions in that language fails the run; download its audio and add it as a [recording](#audio-and-video) if you may. Adding it again, or `remove-url`, works as for web pages. yt-dlp needs a JavaScript runtime for YouTube, which the `deno` package installs alongside it.
+Captions are fetched with yt-dlp; the video itself is not downloaded and nothing is transcribed. The uploader's captions in `ALEXANDRIA_EXTRACT_CAPTIONS_LANGUAGE` (`en`, which also takes `en-GB` and the like) are preferred, else YouTube's automatic captions, but only when the video is spoken in that language: YouTube's machine translations are never used. The captions are stored as a [transcript](#transcripts), of type `transcript`, under `/web/youtube.com/<video id>`, with the video's title, its channel as author and its upload year, so `.vtt` must be among `ALEXANDRIA_EXTRACT_FORMATS` (it is by default). Its `source_id` is `https://www.youtube.com/watch?v=<id>` whichever form of link was added, and page N starts at minute (N−1)×5, so `…&t=<seconds>` links to a cited passage. A video without captions in that language is transcribed instead (below). Adding it again, or `remove-url`, works as for web pages. yt-dlp needs a JavaScript runtime for YouTube, which the `deno` package installs alongside it.
+
+YouTube's automatic captions have no punctuation and many errors. To transcribe a video with Whisper instead, add `--transcribe`:
+
+```bash
+uv run --extra cu128 alexandria-workflows add-url --transcribe https://www.youtube.com/watch?v=xOZLXECnRPQ
+```
+
+or `prefect deployment run add-url/add-url -p url=… -p transcribe=true`. Only the audio track is downloaded (about 1 MB a minute, into a temporary folder that is deleted afterwards) and transcribed with `ALEXANDRIA_EXTRACT_ASR_MODEL`, as a [recording](#audio-and-video) in the source would be; the audio formats need not be in `ALEXANDRIA_EXTRACT_FORMATS`. The document has the same path, title and metadata as with captions, so a transcript replaces a captions version of the same video and the other way round. Adding the same video again with `--transcribe` downloads the audio again but runs Whisper only if it changed.
 
 ## MCP server
 

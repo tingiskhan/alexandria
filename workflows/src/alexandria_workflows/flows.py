@@ -24,8 +24,9 @@ from alexandria_core.settings import DatabaseSettings
 from alexandria_core.store import PgStore
 from alexandria_embed.embedder import check_dimensions, make_embedder
 from alexandria_embed.settings import EmbeddingSettings
+from alexandria_ingest.audio import Transcriber
 from alexandria_ingest.boilerplate import BoilerplateRules
-from alexandria_ingest.extract import make_extractor
+from alexandria_ingest.extract import make_extractor, make_transcriber
 from alexandria_ingest.metadata import MetadataReader, make_metadata_reader
 from alexandria_ingest.pipeline import (
     IndexedDocument,
@@ -39,7 +40,14 @@ from alexandria_ingest.pipeline import (
 )
 from alexandria_ingest.settings import BoilerplateSettings, ChunkSettings, ExtractSettings, MetadataSettings
 from alexandria_ingest.web import WebPageError, make_web_client, prepare_web_page
-from alexandria_ingest.youtube import CaptionFetcher, fetch_captions, prepare_youtube_video, youtube_video_id
+from alexandria_ingest.youtube import (
+    AudioFetcher,
+    CaptionFetcher,
+    fetch_audio,
+    fetch_captions,
+    prepare_youtube_video,
+    youtube_video_id,
+)
 from alexandria_sources import make_source
 from alexandria_workflows.settings import WorkflowSettings
 
@@ -65,6 +73,9 @@ class Pipeline:
     web_client: httpx.Client = field(default_factory=make_web_client)  # fetches pages added by URL
     captions_language: str = "en"  # the captions to fetch for YouTube videos added by URL
     fetch_captions: CaptionFetcher = fetch_captions
+    fetch_audio: AudioFetcher = fetch_audio
+    transcriber: Transcriber | None = None  # Whisper, for YouTube videos transcribed rather than captioned
+    transcript_block_minutes: int = 5
 
 
 def build_pipeline() -> Pipeline:
@@ -77,10 +88,11 @@ def build_pipeline() -> Pipeline:
     migrate(engine)
     embedder = make_embedder(embedding.model, embedding.revision, batch_size=embedding.batch_size)
     check_dimensions(embedder)
+    transcriber = make_transcriber(extract)  # loads Whisper on first use only
     return Pipeline(
         source_name=cursor_key(source.name, extract.formats),
         source=source.source,
-        extractor=make_extractor(extract),
+        extractor=make_extractor(extract, transcriber),
         embedder=embedder,
         store=PgStore(engine),
         max_tokens=chunk.max_tokens,
@@ -88,6 +100,8 @@ def build_pipeline() -> Pipeline:
         metadata_reader=make_metadata_reader(metadata),
         boilerplate=boilerplate.rules(),
         captions_language=extract.captions_language,
+        transcriber=transcriber,
+        transcript_block_minutes=extract.transcript_block_minutes,
     )
 
 
@@ -142,8 +156,8 @@ def prepare_web_page_task(url: str, pipeline: Pipeline) -> IndexedDocument | Non
 
 
 @task(retries=2, retry_delay_seconds=60, cache_policy=NO_CACHE, task_run_name="prepare {url}")
-def prepare_youtube_video_task(url: str, pipeline: Pipeline) -> IndexedDocument | None:
-    """Run `prepare_youtube_video`: fetch captions, cut them into time blocks, chunk and embed. None if unchanged."""
+def prepare_youtube_video_task(url: str, pipeline: Pipeline, transcribe: bool = False) -> IndexedDocument | None:
+    """Run `prepare_youtube_video`: captions or Whisper, time blocks, chunk and embed. None if unchanged."""
     return prepare_youtube_video(
         url,
         extractor=pipeline.extractor,
@@ -151,15 +165,19 @@ def prepare_youtube_video_task(url: str, pipeline: Pipeline) -> IndexedDocument 
         store=pipeline.store,
         max_tokens=pipeline.max_tokens,
         language=pipeline.captions_language,
+        transcribe=transcribe,
+        transcriber=pipeline.transcriber,
+        block_minutes=pipeline.transcript_block_minutes,
         fetch=pipeline.fetch_captions,
+        fetch_recording=pipeline.fetch_audio,
         boilerplate=pipeline.boilerplate,
     )
 
 
-def process_web_page(url: str, pipeline: Pipeline) -> Outcome:
-    """Fetch a web page, or a YouTube video's captions, again and store it if it changed."""
+def process_web_page(url: str, pipeline: Pipeline, *, transcribe: bool = False) -> Outcome:
+    """Fetch a web page, or a YouTube video's captions or audio, again and store it if it changed."""
     if youtube_video_id(url) is not None:
-        indexed = prepare_youtube_video_task(url, pipeline)
+        indexed = prepare_youtube_video_task(url, pipeline, transcribe)
     else:
         indexed = prepare_web_page_task(url, pipeline)
     if indexed is None:
@@ -226,15 +244,16 @@ def reindex_flow() -> None:
 
 
 @flow(name="add-url", flow_run_name="add {url}")
-def add_url_flow(url: str) -> Outcome:
+def add_url_flow(url: str, transcribe: bool = False) -> Outcome:
     """Add one public web page to the library, or update its snapshot if the article changed.
 
     Keeps the page's main content (no navigation, footers or comments) and indexes it as a document of type
     `web` under `/web/<host>/<path>`. A YouTube video link adds the video's captions instead, as a `transcript`
-    under `/web/youtube.com/<id>`. A sync never deletes it; `alexandria-ingest remove-url` does. A page that
+    under `/web/youtube.com/<id>`; with `transcribe`, or when it has no captions, its audio transcribed by Whisper.
+    A sync never deletes it; `alexandria-ingest remove-url` does. A page that
     can't be fetched fails the run and leaves an existing snapshot as it is.
     """
-    return process_web_page(url, build_pipeline())
+    return process_web_page(url, build_pipeline(), transcribe=transcribe)
 
 
 app = typer.Typer(name="alexandria-workflows", no_args_is_help=True)
@@ -259,10 +278,15 @@ def deployments() -> list["RunnerDeployment"]:
 
 
 @app.command(name="add-url")
-def add_url_command(url: Annotated[str, typer.Argument(help="The page's or YouTube video's http(s) URL.")]) -> None:
+def add_url_command(
+    url: Annotated[str, typer.Argument(help="The page's or YouTube video's http(s) URL.")],
+    transcribe: Annotated[
+        bool, typer.Option(help="For a YouTube video: transcribe its audio with Whisper instead of using captions.")
+    ] = False,
+) -> None:
     """Add one public web page or YouTube video to the library now, in this process (see the add-url flow)."""
     try:
-        outcome = add_url_flow(url)
+        outcome = add_url_flow(url, transcribe)
     except WebPageError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
