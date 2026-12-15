@@ -39,6 +39,7 @@ from alexandria_ingest.pipeline import (
 )
 from alexandria_ingest.settings import BoilerplateSettings, ChunkSettings, ExtractSettings, MetadataSettings
 from alexandria_ingest.web import WebPageError, make_web_client, prepare_web_page
+from alexandria_ingest.youtube import CaptionFetcher, fetch_captions, prepare_youtube_video, youtube_video_id
 from alexandria_sources import make_source
 from alexandria_workflows.settings import WorkflowSettings
 
@@ -62,6 +63,8 @@ class Pipeline:
     metadata_reader: MetadataReader
     boilerplate: BoilerplateRules | None = None  # what to strip before chunking; None strips nothing
     web_client: httpx.Client = field(default_factory=make_web_client)  # fetches pages added by URL
+    captions_language: str = "en"  # the captions to fetch for YouTube videos added by URL
+    fetch_captions: CaptionFetcher = fetch_captions
 
 
 def build_pipeline() -> Pipeline:
@@ -84,6 +87,7 @@ def build_pipeline() -> Pipeline:
         formats=extract.formats,
         metadata_reader=make_metadata_reader(metadata),
         boilerplate=boilerplate.rules(),
+        captions_language=extract.captions_language,
     )
 
 
@@ -137,9 +141,27 @@ def prepare_web_page_task(url: str, pipeline: Pipeline) -> IndexedDocument | Non
     )
 
 
+@task(retries=2, retry_delay_seconds=60, cache_policy=NO_CACHE, task_run_name="prepare {url}")
+def prepare_youtube_video_task(url: str, pipeline: Pipeline) -> IndexedDocument | None:
+    """Run `prepare_youtube_video`: fetch captions, cut them into time blocks, chunk and embed. None if unchanged."""
+    return prepare_youtube_video(
+        url,
+        extractor=pipeline.extractor,
+        embedder=pipeline.embedder,
+        store=pipeline.store,
+        max_tokens=pipeline.max_tokens,
+        language=pipeline.captions_language,
+        fetch=pipeline.fetch_captions,
+        boilerplate=pipeline.boilerplate,
+    )
+
+
 def process_web_page(url: str, pipeline: Pipeline) -> Outcome:
-    """Fetch a web page again and store it if it changed."""
-    indexed = prepare_web_page_task(url, pipeline)
+    """Fetch a web page, or a YouTube video's captions, again and store it if it changed."""
+    if youtube_video_id(url) is not None:
+        indexed = prepare_youtube_video_task(url, pipeline)
+    else:
+        indexed = prepare_web_page_task(url, pipeline)
     if indexed is None:
         return "unchanged"
     store_document_task(indexed, pipeline)
@@ -208,7 +230,8 @@ def add_url_flow(url: str) -> Outcome:
     """Add one public web page to the library, or update its snapshot if the article changed.
 
     Keeps the page's main content (no navigation, footers or comments) and indexes it as a document of type
-    `web` under `/web/<host>/<path>`. A sync never deletes it; `alexandria-ingest remove-url` does. A page that
+    `web` under `/web/<host>/<path>`. A YouTube video link adds the video's captions instead, as a `transcript`
+    under `/web/youtube.com/<id>`. A sync never deletes it; `alexandria-ingest remove-url` does. A page that
     can't be fetched fails the run and leaves an existing snapshot as it is.
     """
     return process_web_page(url, build_pipeline())
@@ -236,8 +259,8 @@ def deployments() -> list["RunnerDeployment"]:
 
 
 @app.command(name="add-url")
-def add_url_command(url: Annotated[str, typer.Argument(help="The page's http(s) URL.")]) -> None:
-    """Add one public web page to the library now, in this process (see the add-url flow)."""
+def add_url_command(url: Annotated[str, typer.Argument(help="The page's or YouTube video's http(s) URL.")]) -> None:
+    """Add one public web page or YouTube video to the library now, in this process (see the add-url flow)."""
     try:
         outcome = add_url_flow(url)
     except WebPageError as error:

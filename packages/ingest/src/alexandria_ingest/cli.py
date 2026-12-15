@@ -16,6 +16,7 @@ from alexandria_ingest.metadata import make_metadata_reader
 from alexandria_ingest.pipeline import duplicate_groups, formula_errors, read_stored_metadata, stored_content_digest
 from alexandria_ingest.settings import ExtractSettings, MetadataSettings, extension
 from alexandria_ingest.web import web_path
+from alexandria_ingest.youtube import youtube_url, youtube_video_id
 from alexandria_sources import ACCESS_ERRORS, make_source
 from alexandria_sources.sharepoint import SharePointSettings, make_sharepoint_client
 
@@ -161,7 +162,7 @@ def duplicates() -> None:
 
 @app.command()
 def remove_url(url: Annotated[str, typer.Argument(help="The page's URL, as added or as stored.")]) -> None:
-    """Remove a web page added with `alexandria-workflows add-url`. A sync never removes web pages by itself."""
+    """Remove a web page or YouTube video added with `alexandria-workflows add-url`. A sync never removes them."""
     try:
         database = DatabaseSettings()
     except ValidationError as error:
@@ -170,6 +171,8 @@ def remove_url(url: Annotated[str, typer.Argument(help="The page's URL, as added
     engine = make_engine(database.url.get_secret_value())
     migrate(engine)  # documents can't be listed without the newest columns
     store = PgStore(engine)
+    if video_id := youtube_video_id(url):  # stored under its canonical link, whichever form was added
+        url = youtube_url(video_id)
     pages = [d for d in store.list_documents() if is_web_page(d.source_id)]
     # The stored URL is the canonical one, which may differ from the URL that was added.
     matches = [d for d in pages if d.source_id == url] or [d for d in pages if d.path == web_path(url)]

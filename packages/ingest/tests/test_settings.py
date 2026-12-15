@@ -4,6 +4,7 @@ from pydantic import ValidationError
 
 from alexandria_ingest.boilerplate import DEFAULT_FRONT_MATTER_PATTERNS
 from alexandria_ingest.settings import (
+    AUDIO_FORMATS,
     DEFAULT_DOC_TYPES,
     DEFAULT_FORMATS,
     TRANSCRIPT_FORMATS,
@@ -134,3 +135,18 @@ def test_bad_boilerplate_settings_fail_at_startup(
 
     with pytest.raises(ValidationError, match=message):
         BoilerplateSettings()
+
+
+def test_audio_and_video_formats_are_accepted_but_not_ingested_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALEXANDRIA_EXTRACT_FORMATS", "pdf,MP3,.m4a,mp4")
+    monkeypatch.delenv("ALEXANDRIA_EXTRACT_ASR_LANGUAGE", raising=False)
+
+    settings = ExtractSettings()
+
+    assert settings.formats == frozenset({"pdf", "mp3", "m4a", "mp4"})
+    assert not DEFAULT_FORMATS & AUDIO_FORMATS
+    assert (settings.asr_model, settings.asr_language, settings.captions_language) == (
+        "openai/whisper-large-v3-turbo",
+        None,
+        "en",
+    )

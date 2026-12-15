@@ -18,6 +18,7 @@ from alexandria_ingest.extract import FormatRouter
 from alexandria_ingest.metadata import MetadataReader
 from alexandria_ingest.transcript import TranscriptExtractor
 from alexandria_ingest.web import WebPageError
+from alexandria_ingest.youtube import Captions
 from alexandria_sources import ConfiguredSource
 from alexandria_workflows import flows
 
@@ -326,3 +327,30 @@ def test_add_url_command_reports_a_page_that_cannot_be_fetched(
 
     assert result.exit_code == 1
     assert "HTTP 404" in result.output
+
+
+def test_add_url_flow_adds_a_youtube_video_from_its_captions(
+    pipeline: flows.Pipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requested: list[tuple[str, str]] = []
+
+    def fetch(url: str, language: str) -> Captions:
+        requested.append((url, language))
+        info = {"title": "Momentum crashes", "channel": "Factor Talks", "upload_date": "20210314"}
+        return Captions(info=info, language="en", automatic=False, vtt="WEBVTT\n\n00:06:01.000 --> 00:06:03.000\nHi")
+
+    with_youtube = replace(pipeline, extractor=TranscriptExtractor(), fetch_captions=fetch, captions_language="en")
+    monkeypatch.setattr(flows, "build_pipeline", lambda: with_youtube)
+    monkeypatch.setattr(flows.prepare_youtube_video_task, "retries", 0)
+
+    assert flows.add_url_flow("https://youtu.be/dQw4w9WgXcQ") == "ingested"
+    assert flows.add_url_flow("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5") == "unchanged"
+
+    assert requested == [("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "en")] * 2
+    [document] = pipeline.store.list_documents()
+    assert (document.source_id, document.path, document.metadata.doc_type, document.page_count) == (
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "/web/youtube.com/dQw4w9WgXcQ",
+        "transcript",
+        2,
+    )

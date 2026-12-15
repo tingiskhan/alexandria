@@ -2,8 +2,8 @@
 
 Reading the first page is a heuristic on the Markdown Docling writes: the first heading that isn't a section name
 ("Abstract", "Contents") is the title, a line of names right below it the authors, and a copyright notice or a
-date the year. When it finds nothing, the title is the file stem, as before metadata existed. Transcripts skip all
-of this: they are of type "transcript" and titled by their header or file stem.
+date the year. When it finds nothing, the title is the file stem, as before metadata existed. Transcripts and
+recordings skip all of this: they are of type "transcript" and titled by their header or file stem.
 """
 
 import re
@@ -15,7 +15,7 @@ from pathlib import PurePosixPath
 from alexandria_core.models import DocType, DocumentMetadata
 from alexandria_core.protocols import BibliographyLookup
 from alexandria_ingest.crossref import CrossrefLookup, make_crossref_client
-from alexandria_ingest.settings import TRANSCRIPT_FORMATS, MetadataSettings, extension
+from alexandria_ingest.settings import SPEECH_FORMATS, MetadataSettings, extension
 from alexandria_ingest.transcript import transcript_title
 
 _DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"'<>\[\]]+)")
@@ -154,10 +154,11 @@ class MetadataReader:
     def read(self, path: str, first_page: str) -> DocumentMetadata:
         """The metadata of the document at `path` whose first page is `first_page` (Markdown; "" if it has none).
 
-        A transcript (.vtt, .srt) is always of type "transcript", whatever its folder, and is titled by its header
-        or file name. Its first page is speech, so it is neither read for authors and a year nor looked up.
+        A transcript (.vtt, .srt) or a recording (.mp3, .mp4…) is always of type "transcript", whatever its folder,
+        and is titled by its header or file name. Its first page is speech, so it is neither read for authors and a
+        year nor looked up.
         """
-        if extension(path) in TRANSCRIPT_FORMATS:
+        if extension(path) in SPEECH_FORMATS:
             return DocumentMetadata(
                 title=transcript_title(first_page) or PurePosixPath(path).stem, doc_type="transcript"
             )

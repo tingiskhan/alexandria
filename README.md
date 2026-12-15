@@ -137,6 +137,10 @@ Secrets are `SecretStr`, so they never appear in logs or reprs. An empty value (
 | `ALEXANDRIA_BOILERPLATE_FRONT_MATTER_PATTERNS` | `BoilerplateSettings` | no (copyright, terms of use, "downloaded from"…) | workflows | JSON list of regexes; the first page of a multi-page document is left out of chunks when paragraphs matching these make up most of it. `[]` turns it off. Stored pages are never changed; run `reindex` after changing these. Transcripts are never stripped |
 | `ALEXANDRIA_EXTRACT_FORMATS` | `ExtractSettings` (ingest) | no (`pdf,docx,pptx,xlsx,html,htm,md,txt,vtt,srt`) | workflows | File extensions to ingest, comma-separated; see [File formats](#file-formats) |
 | `ALEXANDRIA_EXTRACT_TRANSCRIPT_BLOCK_MINUTES` | `ExtractSettings` | no (`5`) | workflows | Minutes of a transcript per page; see [Transcripts](#transcripts) |
+| `ALEXANDRIA_EXTRACT_ASR_MODEL` | `ExtractSettings` | no (`openai/whisper-large-v3-turbo`) | workflows | Whisper checkpoint that transcribes audio and video; see [Audio and video](#audio-and-video) |
+| `ALEXANDRIA_EXTRACT_ASR_LANGUAGE` | `ExtractSettings` | no (detected) | workflows | Spoken language of recordings, e.g. `en` |
+| `ALEXANDRIA_EXTRACT_ASR_BATCH_SIZE` | `ExtractSettings` | no (`8`) | workflows | 30-second windows transcribed at once; lower it if the GPU runs out of memory |
+| `ALEXANDRIA_EXTRACT_CAPTIONS_LANGUAGE` | `ExtractSettings` | no (`en`) | workflows | Captions to fetch for YouTube videos added by URL; see [YouTube videos](#youtube-videos) |
 | `ALEXANDRIA_METADATA_CROSSREF` | `MetadataSettings` (ingest) | no (`true`) | workflows, `backfill-metadata` | Look up a DOI found on a document's first page on Crossref and prefer its title, authors and year; `false` keeps ingest offline |
 | `ALEXANDRIA_METADATA_CROSSREF_MAILTO` | `MetadataSettings` | no | workflows, `backfill-metadata` | A contact email sent to Crossref, which gets its faster "polite" service |
 | `ALEXANDRIA_METADATA_DOC_TYPES` | `MetadataSettings` | no (`papers=paper,books=book,policies=policy,transcripts=transcript`) | workflows, `backfill-metadata` | Document type per folder, comma-separated `folder=type`; types are `paper`, `book`, `policy`, `transcript`, `web`, `other`; see [Document metadata](#document-metadata) |
@@ -162,7 +166,7 @@ Documents are keyed by the source's file id (the S3 key or the Dropbox path), so
 
 ### File formats
 
-`ALEXANDRIA_EXTRACT_FORMATS` lists the file extensions to ingest; other files are skipped. Transcripts (`vtt`, `srt`) are read by Alexandria itself and everything else goes through Docling, so any extension Docling reads works. The default is `pdf,docx,pptx,xlsx,html,htm,md,txt,vtt,srt`. Add `png,jpg,jpeg,tiff` to OCR images; an unknown extension fails at startup.
+`ALEXANDRIA_EXTRACT_FORMATS` lists the file extensions to ingest; other files are skipped. Transcripts (`vtt`, `srt`) are read by Alexandria itself, audio and video are transcribed (see [Audio and video](#audio-and-video)), and everything else goes through Docling, so any extension Docling reads works. The default is `pdf,docx,pptx,xlsx,html,htm,md,txt,vtt,srt`. Add `png,jpg,jpeg,tiff` to OCR images; an unknown extension fails at startup.
 
 Page numbers follow the format: PDF pages, one page per PowerPoint slide and per Excel sheet, one page per image, one page per block of time in a transcript. Word, HTML, Markdown and text files have no pages, so each is stored as a single page 1.
 
@@ -182,7 +186,17 @@ Bob: And only in the north.
 
 So `search` and `get_pages` work as for any other document, a search hit names its time range, and a citation points to a time: page N always covers minutes (N−1)×5 to N×5. A block in which nothing was said is still a page, `(nothing transcribed in this block)`, so the numbering never shifts. Consecutive cues are merged into paragraphs, with speaker names when the transcript has them (`<v Alice>` in WebVTT). Transcripts get the type `transcript` wherever they are, and their title is the one in a WebVTT header (`WEBVTT - Episode 12`), or else the file name; they are not read for authors or looked up on Crossref.
 
-Alexandria doesn't transcribe audio. Use a speech-to-text tool that writes WebVTT or SubRip into the source folder, e.g. `whisper talk.mp3 --output_format vtt`. Changing the block length applies to transcripts ingested afterwards; a transcript already indexed is cut again only when its file changes.
+Changing the block length applies to transcripts ingested afterwards; a transcript already indexed is cut again only when its file changes.
+
+### Audio and video
+
+Recordings, such as podcast episodes and recorded talks, are transcribed with Whisper and stored as transcripts: the same pages of time blocks, of type `transcript`, titled by the file name. They are not ingested by default, since transcription takes a while; add the extensions you want to `ALEXANDRIA_EXTRACT_FORMATS`, from `mp3,m4a,aac,wav,flac,ogg,opus` for audio and `mp4,m4v,mkv,mov,webm` for video (only the sound is used):
+
+```bash
+ALEXANDRIA_EXTRACT_FORMATS=pdf,docx,pptx,xlsx,html,htm,md,txt,vtt,srt,mp3,m4a,mp4
+```
+
+The model, `ALEXANDRIA_EXTRACT_ASR_MODEL` (`openai/whisper-large-v3-turbo` by default, about 1.6 GB), downloads into `$HF_HOME` when the first recording turns up, and runs on the GPU in half precision when PyTorch sees one; an hour of audio then takes a minute or two. On a CPU it runs, but slowly: pick `openai/whisper-small` or `openai/whisper-base` there. Whisper detects the language of each recording unless `ALEXANDRIA_EXTRACT_ASR_LANGUAGE` names it (`en`), and doesn't tell speakers apart, so the pages have no speaker names. Decoding uses PyAV, which bundles FFmpeg; nothing needs installing. A recording is transcribed again only when its file changes. To use a transcript you made yourself instead, put the `.vtt` in the source and leave the recording out.
 
 ### S3 / RustFS / MinIO
 
@@ -291,6 +305,16 @@ uv run --extra cu128 alexandria-workflows add-url https://example.com/2023/04/03
 or with a run of the `add-url` deployment from the Prefect UI (`prefect deployment run add-url/add-url -p url=…`). The page is fetched once and stored as a snapshot: only its main content (the `<article>`, else `<main>`, without menus, headers, footers, share buttons and comments), extracted by Docling like an HTML file from the source. It gets the type `web` and the path `/web/<host>/<url path>`, so `list_documents` and `search` can filter on either. Its title, authors and year come from the page's own tags (`og:title`, `author`, `article:published_time`, JSON-LD, microdata), else its heading, and the year else from a date in the URL.
 
 Adding the same page again fetches it and replaces the snapshot only if the article changed. A sync never touches web pages, and nothing refreshes them on its own; remove one with `uv run alexandria-ingest remove-url <url>`. A page that can't be fetched (an error status, a login or paywall, not HTML) fails the run and leaves an existing snapshot as it is; save such a page as `.html` into the source instead. Pages that only render with JavaScript come out empty or partial.
+
+### YouTube videos
+
+`add-url` with a YouTube video link (`youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…`) adds the video's captions instead of its page:
+
+```bash
+uv run --extra cu128 alexandria-workflows add-url https://www.youtube.com/watch?v=dQw4w9WgXcQ
+```
+
+Captions are fetched with yt-dlp; the video itself is not downloaded and nothing is transcribed. The uploader's captions in `ALEXANDRIA_EXTRACT_CAPTIONS_LANGUAGE` (`en`, which also takes `en-GB` and the like) are preferred, else YouTube's automatic captions, but only when the video is spoken in that language: YouTube's machine translations are never used. The captions are stored as a [transcript](#transcripts), of type `transcript`, under `/web/youtube.com/<video id>`, with the video's title, its channel as author and its upload year, so `.vtt` must be among `ALEXANDRIA_EXTRACT_FORMATS` (it is by default). Its `source_id` is `https://www.youtube.com/watch?v=<id>` whichever form of link was added, and page N starts at minute (N−1)×5, so `…&t=<seconds>` links to a cited passage. A video without captions in that language fails the run; download its audio and add it as a [recording](#audio-and-video) if you may. Adding it again, or `remove-url`, works as for web pages. yt-dlp needs a JavaScript runtime for YouTube, which the `deno` package installs alongside it.
 
 ## MCP server
 
