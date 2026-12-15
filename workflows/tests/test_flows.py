@@ -1,9 +1,12 @@
+import wave
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
+from io import BytesIO
 from typing import Any, cast
 
 import httpx
+import numpy as np
 import pytest
 import typer
 from prefect.client.orchestration import get_client
@@ -16,9 +19,9 @@ from alexandria_core.models import Document, EmbeddedChunk, FileChange
 from alexandria_ingest import extract
 from alexandria_ingest.extract import FormatRouter
 from alexandria_ingest.metadata import MetadataReader
-from alexandria_ingest.transcript import TranscriptExtractor
+from alexandria_ingest.transcript import Cue, TranscriptExtractor
 from alexandria_ingest.web import WebPageError
-from alexandria_ingest.youtube import Captions
+from alexandria_ingest.youtube import Captions, Recording
 from alexandria_sources import ConfiguredSource
 from alexandria_workflows import flows
 
@@ -354,3 +357,43 @@ def test_add_url_flow_adds_a_youtube_video_from_its_captions(
         "transcript",
         2,
     )
+
+
+def test_add_url_transcribe_runs_whisper_on_the_videos_audio(
+    pipeline: flows.Pipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    heard: list[int] = []
+
+    def fetch_audio(url: str) -> Recording:
+        rate, buffer = 16_000, BytesIO()
+        with wave.open(buffer, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(rate)
+            out.writeframes(b"\x10\x00" * rate)
+        return Recording(info={"title": "Momentum crashes", "channel": "Factor Talks"}, audio=buffer.getvalue())
+
+    def transcribe(audio: np.ndarray) -> list[Cue]:
+        heard.append(audio.size)
+        return [Cue(1.0, 3.0, "Winners keep winning.")]
+
+    def no_captions(url: str, language: str) -> Captions:
+        raise AssertionError("captions fetched despite --transcribe")
+
+    with_whisper = replace(
+        pipeline,
+        fetch_audio=fetch_audio,
+        fetch_captions=no_captions,
+        transcriber=transcribe,
+        extractor=TranscriptExtractor(),
+    )
+    monkeypatch.setattr(flows, "build_pipeline", lambda: with_whisper)
+    monkeypatch.setattr(flows.prepare_youtube_video_task, "retries", 0)
+
+    result = CliRunner().invoke(flows.app, ["add-url", "--transcribe", "https://youtu.be/dQw4w9WgXcQ"])
+
+    assert result.exit_code == 0, result.output
+    assert heard == [16_000]
+    [document] = pipeline.store.list_documents()
+    [page] = pipeline.store.get_pages(document.id, 1, 1)
+    assert page.markdown == "# Momentum crashes\n\n## [00:00:00–00:05:00]\n\nWinners keep winning."

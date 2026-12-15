@@ -18,7 +18,7 @@ from docling_core.types.io import DocumentStream
 
 from alexandria_core.models import Page
 from alexandria_core.protocols import Extractor
-from alexandria_ingest.audio import AudioExtractor, WhisperTranscriber
+from alexandria_ingest.audio import AudioExtractor, Transcriber, WhisperTranscriber
 from alexandria_ingest.doctags import LiteralTextVlmPipeline, restore_literal_less_than
 from alexandria_ingest.latex import normalize_math
 from alexandria_ingest.settings import (
@@ -100,11 +100,18 @@ class FormatRouter:
         return extractor.extract(content, name)
 
 
-def make_extractor(settings: ExtractSettings) -> FormatRouter:
+def make_transcriber(settings: ExtractSettings) -> WhisperTranscriber:
+    """The Whisper transcriber `settings` describe. Cheap: the model loads on its first recording."""
+    return WhisperTranscriber(settings.asr_model, language=settings.asr_language, batch_size=settings.asr_batch_size)
+
+
+def make_extractor(settings: ExtractSettings, transcriber: Transcriber | None = None) -> FormatRouter:
     """The extractor for `settings.formats`: one per kind of file.
 
     Transcripts go to a TranscriptExtractor, audio and video to an AudioExtractor, the rest to one DoclingExtractor.
     Docling is only set up when a format needs it; the Whisper model only loads when a recording turns up.
+    `transcriber` is the one recordings go to (default: `make_transcriber(settings)`), so that a pipeline that
+    also transcribes YouTube videos loads one model, not two.
     """
     extractors: dict[str, Extractor] = {}
     if docling_formats := settings.formats - SPEECH_FORMATS:
@@ -112,10 +119,8 @@ def make_extractor(settings: ExtractSettings) -> FormatRouter:
     if transcript_formats := settings.formats & TRANSCRIPT_FORMATS:
         extractors |= dict.fromkeys(transcript_formats, TranscriptExtractor(settings.transcript_block_minutes))
     if audio_formats := settings.formats & AUDIO_FORMATS:
-        transcriber = WhisperTranscriber(
-            settings.asr_model, language=settings.asr_language, batch_size=settings.asr_batch_size
-        )
-        extractors |= dict.fromkeys(audio_formats, AudioExtractor(transcriber, settings.transcript_block_minutes))
+        audio = AudioExtractor(transcriber or make_transcriber(settings), settings.transcript_block_minutes)
+        extractors |= dict.fromkeys(audio_formats, audio)
     return FormatRouter(extractors)
 
 

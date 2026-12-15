@@ -13,6 +13,11 @@ are dropped before parsing.
 The document's `source_id` is `https://www.youtube.com/watch?v=<id>` whatever form of link was added, its path
 `/web/youtube.com/<id>`, its type `transcript`, its title the video's, its author the channel and its year the
 upload year. yt-dlp needs a JavaScript runtime for YouTube; the `deno` package provides one.
+
+With `transcribe` (`add-url --transcribe`), or when the video has no usable captions, the video's audio track is
+downloaded instead (audio only, about 1 MB a minute, into a temporary folder) and transcribed with Whisper, as an
+audio file from the source would be. YouTube's automatic captions are unpunctuated and often wrong; Whisper's text
+reads far better. Either way the document has the same `source_id`, path and metadata, so one replaces the other.
 """
 
 import hashlib
@@ -25,11 +30,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from alexandria_core.models import Document, DocumentMetadata
+from alexandria_core.models import Document, DocumentMetadata, Page
 from alexandria_core.protocols import DocumentStore, Embedder, Extractor
+from alexandria_ingest.audio import SAMPLE_RATE, Transcriber, decode_audio
 from alexandria_ingest.boilerplate import BoilerplateRules
 from alexandria_ingest.pipeline import IndexedDocument, index_document
-from alexandria_ingest.transcript import plain_text
+from alexandria_ingest.transcript import Transcript, plain_text, transcript_pages
 from alexandria_ingest.web import WebPageError
 
 log = logging.getLogger(__name__)
@@ -52,6 +58,22 @@ class Captions:
 
 type CaptionFetcher = Callable[[str, str], Captions]
 """(video URL, language code) → the video's captions in that language."""
+
+
+@dataclass(frozen=True)
+class Recording:
+    """A video's metadata (yt-dlp's info dict) and its audio track, as downloaded (m4a, webm…)."""
+
+    info: Mapping[str, Any]
+    audio: bytes
+
+
+type AudioFetcher = Callable[[str], Recording]
+"""Video URL → the video's audio track."""
+
+
+class NoCaptionsError(WebPageError):
+    """The video has no captions in the language asked for."""
 
 
 def youtube_video_id(url: str) -> str | None:
@@ -159,7 +181,8 @@ def fetch_captions(url: str, language: str) -> Captions:
     """Fetch a video's metadata and its captions in `language` with yt-dlp (see `pick_captions`).
 
     Raises:
-        WebPageError: if yt-dlp can't read the video, or it has no captions in `language`.
+        NoCaptionsError: if the video has no captions in `language`.
+        WebPageError: if yt-dlp can't read the video.
     """
     # Imported here: only needed for YouTube links.
     from yt_dlp import YoutubeDL  # noqa: PLC0415
@@ -180,7 +203,7 @@ def fetch_captions(url: str, language: str) -> Captions:
             raise WebPageError(f"{url}: not a video")
         picked = pick_captions(info, language)
         if picked is None:
-            raise WebPageError(f"{url}: the video has no {language!r} captions")
+            raise NoCaptionsError(f"{url}: the video has no {language!r} captions")
         key, automatic = picked
         with tempfile.TemporaryDirectory() as directory:
             subtitles = {
@@ -202,6 +225,55 @@ def fetch_captions(url: str, language: str) -> Captions:
     return Captions(info=info, language=key, automatic=automatic, vtt=vtt)
 
 
+def fetch_audio(url: str) -> Recording:
+    """Download a video's metadata and its best audio-only track with yt-dlp; nothing is re-encoded.
+
+    Raises:
+        WebPageError: if yt-dlp can't read or download the video.
+    """
+    from yt_dlp import YoutubeDL  # noqa: PLC0415
+    from yt_dlp.utils import YoutubeDLError  # noqa: PLC0415
+
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            options: dict[str, Any] = {
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "format": "bestaudio/best",  # audio only when YouTube offers it, which it does for nearly every video
+                "outtmpl": {"default": str(Path(directory) / "%(id)s.%(ext)s")},
+            }
+            with YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=True)
+            if not isinstance(info, dict):
+                raise WebPageError(f"{url}: not a video")
+            files = sorted(p for p in Path(directory).iterdir() if p.is_file() and not p.name.endswith(".part"))
+            if not files:
+                raise WebPageError(f"{url}: yt-dlp downloaded no audio")
+            audio = files[0].read_bytes()
+    except YoutubeDLError as error:
+        raise WebPageError(f"{url}: {error}") from error
+    return Recording(info=info, audio=audio)
+
+
+def transcribe_recording(recording: Recording, transcriber: Transcriber, title: str, block_minutes: int) -> list[Page]:
+    """Decode the audio, transcribe it and cut it into pages of `block_minutes`, with `title` above page 1.
+
+    Raises:
+        WebPageError: if the audio can't be decoded or nothing was transcribed.
+    """
+    try:
+        audio = decode_audio(recording.audio)
+    except ValueError as error:
+        raise WebPageError(f"{title}: {error}") from error
+    log.info("Transcribing %s (%.0f minutes)", title, audio.size / SAMPLE_RATE / 60)
+    cues = transcriber(audio)
+    if not cues:
+        raise WebPageError(f"{title}: no speech transcribed")
+    transcript = Transcript(cues=tuple(sorted(cues, key=lambda c: c.start)), title=title or None)
+    return transcript_pages(transcript, block_minutes * 60)
+
+
 def prepare_youtube_video(
     url: str,
     *,
@@ -210,25 +282,76 @@ def prepare_youtube_video(
     store: DocumentStore,
     max_tokens: int,
     language: str = "en",
+    transcribe: bool = False,
+    transcriber: Transcriber | None = None,
+    block_minutes: int = 5,
     fetch: CaptionFetcher = fetch_captions,
+    fetch_recording: AudioFetcher = fetch_audio,
     boilerplate: BoilerplateRules | None = None,
 ) -> IndexedDocument | None:
-    """Captions → transcript pages → chunk → embed. Writes nothing. None when the stored captions are current.
+    """Captions or Whisper → transcript pages → chunk → embed. Writes nothing. None when the stored copy is current.
 
-    `extractor` must read `.vtt` (the default ALEXANDRIA_EXTRACT_FORMATS do).
+    Captions unless `transcribe`; a video without captions in `language` is transcribed instead, when there is a
+    `transcriber`. `extractor` must read `.vtt` (the default ALEXANDRIA_EXTRACT_FORMATS do).
 
     Raises:
-        WebPageError: if `url` isn't a YouTube video, or its captions can't be fetched (see `fetch_captions`).
+        WebPageError: if `url` isn't a YouTube video, or neither captions nor audio can be fetched and read.
     """
     video_id = youtube_video_id(url)
     if video_id is None:
         raise WebPageError(f"Not a YouTube video link: {url!r}")
-    captions = fetch(youtube_url(video_id), language)
+    source_id = youtube_url(video_id)
+    if transcribe and transcriber is None:
+        raise WebPageError(f"{source_id}: transcription needs a Whisper transcriber")
+    if not transcribe:
+        try:
+            return _from_captions(
+                fetch(source_id, language),
+                video_id,
+                extractor=extractor,
+                store=store,
+                embedder=embedder,
+                max_tokens=max_tokens,
+                boilerplate=boilerplate,
+            )
+        except NoCaptionsError:
+            if transcriber is None:
+                raise
+            log.info("%s: no %r captions; transcribing the audio instead", source_id, language)
+    if transcriber is None:  # unreachable: checked above; narrows the type
+        raise WebPageError(f"{source_id}: no transcriber")
+    recording = fetch_recording(source_id)
+    content_hash = hashlib.sha256(b"whisper\0" + recording.audio).hexdigest()
+    if store.content_hash(source_id) == content_hash:
+        return None
+    metadata = video_metadata(recording.info, video_id)
+    pages = transcribe_recording(recording, transcriber, metadata.title, block_minutes)
+    document = Document(
+        source_id=source_id,
+        path=youtube_path(video_id),
+        metadata=metadata,
+        content_hash=content_hash,
+        pages=tuple(pages),
+    )
+    return index_document(document, embedder=embedder, store=store, max_tokens=max_tokens, boilerplate=boilerplate)
+
+
+def _from_captions(
+    captions: Captions,
+    video_id: str,
+    *,
+    extractor: Extractor,
+    store: DocumentStore,
+    embedder: Embedder,
+    max_tokens: int,
+    boilerplate: BoilerplateRules | None,
+) -> IndexedDocument | None:
+    """The captions path of `prepare_youtube_video`."""
+    source_id = youtube_url(video_id)
     metadata = video_metadata(captions.info, video_id)
     vtt = drop_rolling_lines(captions.vtt) if captions.automatic else captions.vtt
     content = with_title(vtt, metadata.title).encode()
     content_hash = hashlib.sha256(content).hexdigest()
-    source_id = youtube_url(video_id)
     if store.content_hash(source_id) == content_hash:
         return None
     log.info("%s: %s captions %r", source_id, "automatic" if captions.automatic else "uploaded", captions.language)

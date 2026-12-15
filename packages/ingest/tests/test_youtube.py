@@ -1,12 +1,21 @@
 """YouTube captions to transcript pages. yt-dlp is replaced by a fake; the captions are synthetic."""
 
+import math
+import struct
+import wave
+from io import BytesIO
+
+import numpy as np
 import pytest
 
+from alexandria_ingest.audio import SAMPLE_RATE
 from alexandria_ingest.pipeline import IndexedDocument
-from alexandria_ingest.transcript import TranscriptExtractor, parse_transcript
+from alexandria_ingest.transcript import Cue, TranscriptExtractor, parse_transcript
 from alexandria_ingest.web import WebPageError
 from alexandria_ingest.youtube import (
     Captions,
+    NoCaptionsError,
+    Recording,
     drop_rolling_lines,
     pick_captions,
     prepare_youtube_video,
@@ -190,3 +199,128 @@ def test_prepare_youtube_video_refuses_other_links() -> None:
             max_tokens=500,
             fetch=lambda url, language: pytest.fail("fetched"),
         )
+
+
+def tone_wav(seconds: float) -> bytes:
+    """Silence-free audio PyAV can decode: a 440 Hz tone as 16 kHz mono WAV."""
+    rate = 16_000
+    buffer = BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(i / 6))) for i in range(int(seconds * rate))))
+    return buffer.getvalue()
+
+
+class FakeYouTube:
+    """Captions, audio and a transcriber, recording what was asked of each."""
+
+    def __init__(self, captions: Captions | None = None, audio: bytes | None = None) -> None:
+        self.captions, self.audio = captions, audio if audio is not None else tone_wav(1.0)
+        self.calls: list[str] = []
+
+    def fetch(self, url: str, language: str) -> Captions:
+        self.calls.append("captions")
+        if self.captions is None:
+            raise NoCaptionsError(f"{url}: the video has no {language!r} captions")
+        return self.captions
+
+    def fetch_recording(self, url: str) -> Recording:
+        self.calls.append("audio")
+        return Recording(info=INFO, audio=self.audio)
+
+    def transcribe(self, audio: np.ndarray) -> list[Cue]:
+        self.calls.append(f"whisper {audio.size / SAMPLE_RATE:.0f}s")
+        return [
+            Cue(2.0, 5.0, "Momentum is the tendency of winners to keep winning."),
+            Cue(320.0, 324.0, "Until it crashes."),
+        ]
+
+    def prepare(
+        self, store: InMemoryStore, *, transcribe: bool, with_transcriber: bool = True
+    ) -> IndexedDocument | None:
+        return prepare_youtube_video(
+            f"https://youtu.be/{VIDEO}",
+            extractor=TranscriptExtractor(),
+            embedder=FakeEmbedder(),
+            store=store,
+            max_tokens=500,
+            transcribe=transcribe,
+            transcriber=self.transcribe if with_transcriber else None,
+            fetch=self.fetch,
+            fetch_recording=self.fetch_recording,
+        )
+
+
+def test_transcribe_downloads_the_audio_and_runs_whisper_instead_of_captions() -> None:
+    youtube, store = (
+        FakeYouTube(captions=Captions(info=INFO, language="en", automatic=True, vtt=ROLLING)),
+        InMemoryStore(),
+    )
+
+    indexed = youtube.prepare(store, transcribe=True)
+
+    assert youtube.calls == ["audio", "whisper 1s"]
+    assert isinstance(indexed, IndexedDocument)
+    document = indexed.document
+    assert (document.source_id, document.path, document.metadata.title) == (
+        youtube_url(VIDEO),
+        youtube_path(VIDEO),
+        "Momentum crashes explained",
+    )
+    assert [p.markdown for p in document.pages] == [
+        "# Momentum crashes explained\n\n## [00:00:00–00:05:00]\n\n"
+        "Momentum is the tendency of winners to keep winning.",
+        "## [00:05:00–00:10:00]\n\nUntil it crashes.",
+    ]
+
+
+def test_the_same_audio_is_not_transcribed_twice() -> None:
+    youtube, store = FakeYouTube(), InMemoryStore()
+    indexed = youtube.prepare(store, transcribe=True)
+    assert indexed is not None
+    store.upsert_document(indexed.document, list(indexed.chunks))
+
+    assert youtube.prepare(store, transcribe=True) is None
+    assert youtube.calls == ["audio", "whisper 1s", "audio"]
+
+
+def test_a_transcript_replaces_stored_captions_of_the_same_video() -> None:
+    captions = Captions(info=INFO, language="en", automatic=True, vtt=ROLLING)
+    youtube, store = FakeYouTube(captions=captions), InMemoryStore()
+    first = youtube.prepare(store, transcribe=False)
+    assert first is not None
+    store.upsert_document(first.document, list(first.chunks))
+
+    second = youtube.prepare(store, transcribe=True)
+
+    assert second is not None
+    assert second.document.source_id == first.document.source_id
+    assert second.document.content_hash != first.document.content_hash
+
+
+def test_a_video_without_captions_is_transcribed() -> None:
+    youtube = FakeYouTube(captions=None)
+
+    indexed = youtube.prepare(InMemoryStore(), transcribe=False)
+
+    assert youtube.calls == ["captions", "audio", "whisper 1s"]
+    assert indexed is not None
+
+
+def test_without_a_transcriber_missing_captions_still_fail() -> None:
+    youtube = FakeYouTube(captions=None)
+
+    with pytest.raises(NoCaptionsError, match="no 'en' captions"):
+        youtube.prepare(InMemoryStore(), transcribe=False, with_transcriber=False)
+    with pytest.raises(WebPageError, match="needs a Whisper transcriber"):
+        youtube.prepare(InMemoryStore(), transcribe=True, with_transcriber=False)
+
+
+def test_audio_that_cannot_be_decoded_fails_the_run() -> None:
+    youtube = FakeYouTube(audio=b"not audio")
+
+    with pytest.raises(WebPageError, match="cannot decode audio"):
+        youtube.prepare(InMemoryStore(), transcribe=True)
+    assert youtube.calls == ["audio"]
