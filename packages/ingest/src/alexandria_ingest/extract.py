@@ -1,7 +1,7 @@
-"""Extractors: document bytes (PDF, Word, PowerPoint, Excel, HTML, Markdown, images, transcripts) to per-page Markdown.
+"""Extractors: document bytes (PDF, Office, HTML, Markdown, images, transcripts, audio, video) to per-page Markdown.
 
 `make_extractor` builds the one a sync uses: a FormatRouter that sends transcripts (.vtt, .srt) to the
-TranscriptExtractor and everything else to Docling.
+TranscriptExtractor, audio and video to the AudioExtractor, and everything else to Docling.
 """
 
 import re
@@ -18,9 +18,18 @@ from docling_core.types.io import DocumentStream
 
 from alexandria_core.models import Page
 from alexandria_core.protocols import Extractor
+from alexandria_ingest.audio import AudioExtractor, WhisperTranscriber
 from alexandria_ingest.doctags import LiteralTextVlmPipeline, restore_literal_less_than
 from alexandria_ingest.latex import normalize_math
-from alexandria_ingest.settings import DEFAULT_FORMATS, TRANSCRIPT_FORMATS, ExtractSettings, extension, input_format
+from alexandria_ingest.settings import (
+    AUDIO_FORMATS,
+    DEFAULT_FORMATS,
+    SPEECH_FORMATS,
+    TRANSCRIPT_FORMATS,
+    ExtractSettings,
+    extension,
+    input_format,
+)
 from alexandria_ingest.transcript import TranscriptExtractor
 
 # C0 control characters and DEL, except tab and newline. PDFs with broken font encodings turn glyphs into these;
@@ -92,15 +101,21 @@ class FormatRouter:
 
 
 def make_extractor(settings: ExtractSettings) -> FormatRouter:
-    """The extractor for `settings.formats`: transcripts by a TranscriptExtractor, the rest by one DoclingExtractor.
+    """The extractor for `settings.formats`: one per kind of file.
 
-    Docling is only set up when a format needs it.
+    Transcripts go to a TranscriptExtractor, audio and video to an AudioExtractor, the rest to one DoclingExtractor.
+    Docling is only set up when a format needs it; the Whisper model only loads when a recording turns up.
     """
     extractors: dict[str, Extractor] = {}
-    if docling_formats := settings.formats - TRANSCRIPT_FORMATS:
+    if docling_formats := settings.formats - SPEECH_FORMATS:
         extractors |= dict.fromkeys(docling_formats, DoclingExtractor(docling_formats))
     if transcript_formats := settings.formats & TRANSCRIPT_FORMATS:
         extractors |= dict.fromkeys(transcript_formats, TranscriptExtractor(settings.transcript_block_minutes))
+    if audio_formats := settings.formats & AUDIO_FORMATS:
+        transcriber = WhisperTranscriber(
+            settings.asr_model, language=settings.asr_language, batch_size=settings.asr_batch_size
+        )
+        extractors |= dict.fromkeys(audio_formats, AudioExtractor(transcriber, settings.transcript_block_minutes))
     return FormatRouter(extractors)
 
 

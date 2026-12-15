@@ -15,6 +15,12 @@ from alexandria_ingest.boilerplate import DEFAULT_FRONT_MATTER_PATTERNS, Boilerp
 TRANSCRIPT_FORMATS = frozenset({"vtt", "srt"})
 """Timestamped transcripts (WebVTT, SubRip), read by TranscriptExtractor instead of Docling."""
 
+AUDIO_FORMATS = frozenset({"mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "mp4", "m4v", "mkv", "mov", "webm"})
+"""Audio and video, transcribed by AudioExtractor (Whisper) instead of read by Docling. Not ingested by default."""
+
+SPEECH_FORMATS = TRANSCRIPT_FORMATS | AUDIO_FORMATS
+"""Everything that becomes a transcript: pages of fixed time blocks, of type `transcript`."""
+
 DEFAULT_FORMATS = frozenset({"pdf", "docx", "pptx", "xlsx", "html", "htm", "md", "txt"}) | TRANSCRIPT_FORMATS
 
 # Extensions Docling lists under more than one format, resolved to the one a library of documents means.
@@ -99,8 +105,18 @@ class ExtractSettings(BaseSettings):
 
     # File extensions to ingest, comma-separated in the environment, e.g. "pdf,docx,png". Others are skipped.
     formats: Annotated[frozenset[str], NoDecode] = DEFAULT_FORMATS
-    # How long each page of a transcript (vtt, srt) is: page N holds minutes (N-1)*block to N*block.
+    # How long each page of a transcript (vtt, srt, audio, video, YouTube) is: page N holds minutes
+    # (N-1)*block to N*block.
     transcript_block_minutes: PositiveInt = 5
+    # The Whisper checkpoint that transcribes audio and video (mp3, m4a, mp4…), from the Hugging Face Hub.
+    # On a CPU, openai/whisper-small or openai/whisper-base are much faster, and less accurate.
+    asr_model: str = "openai/whisper-large-v3-turbo"
+    # The spoken language as an ISO 639-1 code, e.g. "en". None lets Whisper detect it per recording.
+    asr_language: str | None = None
+    # How many 30-second windows of a recording go through the model at once.
+    asr_batch_size: PositiveInt = 8
+    # The captions to fetch for a YouTube video added by URL, as a language code; "en" also takes "en-GB" etc.
+    captions_language: str = "en"
 
     @field_validator("formats", mode="before")
     @classmethod
@@ -111,11 +127,11 @@ class ExtractSettings(BaseSettings):
     @field_validator("formats")
     @classmethod
     def _known(cls, formats: frozenset[str]) -> frozenset[str]:
-        """Normalise " .DOCX" to "docx". Each must be a transcript or one Docling format, so a typo fails early."""
+        """Normalise " .DOCX" to "docx". Each must be speech or one Docling format, so a typo fails early."""
         formats = frozenset(f.strip().lower().lstrip(".") for f in formats) - {""}
         if not formats:
             raise ValueError("at least one format is required")
-        for docling_format in sorted(formats - TRANSCRIPT_FORMATS):
+        for docling_format in sorted(formats - SPEECH_FORMATS):
             input_format(docling_format)
         return formats
 

@@ -15,6 +15,9 @@ dependencies = [
     "typer>=0.27.3",
     "dukpy>=0.6",
     "httpx>=0.28",  # web pages: fetching
+    "av>=16",  # audio and video: decoding, with FFmpeg bundled in the wheel
+    "yt-dlp[default]>=2026.12.12",  # YouTube: captions and video metadata
+    "deno>=2.5",  # the JavaScript runtime yt-dlp needs for YouTube
 ]
 
 [build-system]

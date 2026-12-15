@@ -160,7 +160,7 @@ def _cues(start: float, end: float, lines: list[str]) -> list[Cue]:
     for line in lines:
         if voice := _VOICE.search(line):
             speaker = " ".join(voice.group(1).split()) or None
-        if not (text := _plain(line)):
+        if not (text := plain_text(line)):
             continue
         if cues and cues[-1].speaker == speaker:
             cues[-1] = replace(cues[-1], text=f"{cues[-1].text} {text}")
@@ -169,7 +169,7 @@ def _cues(start: float, end: float, lines: list[str]) -> list[Cue]:
     return cues
 
 
-def _plain(line: str) -> str:
+def plain_text(line: str) -> str:
     """A line of cue text without markup, entities or extra whitespace."""
     text = _SUBRIP_OVERRIDE.sub("", _TAG.sub("", _RUBY_TEXT.sub("", line)))
     return " ".join(_CONTROL.sub("", html.unescape(text)).split())

@@ -196,3 +196,11 @@ def test_transcripts_are_transcripts_titled_by_their_header_without_a_lookup() -
         title="Episode 13", doc_type="transcript"
     )
     assert lookup.asked == []
+
+
+def test_recordings_are_transcripts_titled_by_their_file_name() -> None:
+    reader = MetadataReader(doc_types={"/papers": "paper"})
+
+    assert reader.read("/papers/Momentum Crashes.MP3", "## [00:00:00–00:05:00]\n\nIn 2009…") == DocumentMetadata(
+        title="Momentum Crashes", doc_type="transcript"
+    )
