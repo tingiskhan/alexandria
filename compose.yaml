@@ -5,7 +5,7 @@
 # Credentials come from .env (or the environment); compose refuses to start if one is missing.
 services:
   postgres:
-    image: pgvector/pgvector:0.8.7-pg17
+    image: pgvector/pgvector:1.0.0-pg17
     environment:
       POSTGRES_USER: alexandria
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
