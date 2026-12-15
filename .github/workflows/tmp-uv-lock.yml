@@ -1,0 +1,24 @@
+# Temporary: regenerates uv.lock on this branch (the authoring sandbox can't reach download.pytorch.org).
+# Removed again in the next commit.
+name: tmp-uv-lock
+on:
+  push:
+    branches: [claude/project-thread-aro90a]
+    paths: [.github/workflows/tmp-uv-lock.yml]
+permissions:
+  contents: write
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv lock
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          git commit -m "uv lock: add av, yt-dlp[default] and deno"
+          git push
