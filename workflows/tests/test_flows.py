@@ -171,7 +171,7 @@ def real_wiring(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(flows, "make_engine", lambda url: steps.append(f"engine {url}") or "engine")
     monkeypatch.setattr(flows, "wait_for_database", lambda engine: steps.append("wait"))
     monkeypatch.setattr(flows, "migrate", lambda engine: steps.append("migrate"))
-    monkeypatch.setattr(flows, "SentenceTransformerEmbedder", StubEmbedder)
+    monkeypatch.setattr(flows, "make_embedder", StubEmbedder)
     monkeypatch.setattr(extract, "DoclingExtractor", FakeExtractor)
     return steps
 

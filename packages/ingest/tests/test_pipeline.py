@@ -32,7 +32,14 @@ from alexandria_ingest.pipeline import (
 )
 from alexandria_ingest.transcript import TranscriptExtractor
 
-from .fakes import FakeBibliographyLookup, FakeEmbedder, FakeExtractor, FakeFileSource, InMemoryStore
+from .fakes import (
+    FakeBibliographyLookup,
+    FakeEmbedder,
+    FakeExtractor,
+    FakeFileSource,
+    FakeSparseEmbedder,
+    InMemoryStore,
+)
 
 SOURCE = "dropbox:/papers"
 PDF_ONLY = frozenset({"pdf"})
@@ -244,6 +251,36 @@ def test_prepare_file_embeds_without_storing(store: InMemoryStore) -> None:
     assert indexed.document.metadata.title == "a"
     assert [c.chunk.text for c in indexed.chunks] == ["# Intro\n\nHello"]
     assert store.documents == {}
+
+
+def test_a_sparse_embedder_gives_each_chunk_its_sparse_weights(store: InMemoryStore) -> None:
+    indexed = prepare_file(
+        pdf("/a.pdf"),
+        source=FakeFileSource(files={"/a.pdf": b"# Intro\n\nHello"}),
+        extractor=FakeExtractor(),
+        embedder=FakeSparseEmbedder(),
+        store=store,
+        max_tokens=500,
+        metadata_reader=MetadataReader(),
+    )
+
+    [embedded] = indexed.chunks
+    text = embedding_text("a", embedded.chunk)
+    assert (embedded.embedding, embedded.sparse) == FakeSparseEmbedder().embed_query_sparse(text)
+
+
+def test_a_dense_embedder_leaves_sparse_weights_out(store: InMemoryStore) -> None:
+    indexed = prepare_file(
+        pdf("/a.pdf"),
+        source=FakeFileSource(files={"/a.pdf": b"# Intro\n\nHello"}),
+        extractor=FakeExtractor(),
+        embedder=FakeEmbedder(),
+        store=store,
+        max_tokens=500,
+        metadata_reader=MetadataReader(),
+    )
+
+    assert [c.sparse for c in indexed.chunks] == [None]
 
 
 WIDGETS = b"# Widgets Revisited\n\nJane Doe\n\ndoi:10.1000/w\f# Results\n\nThey work."

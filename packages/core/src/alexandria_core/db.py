@@ -8,7 +8,7 @@ import logging
 import time
 from datetime import datetime
 
-from pgvector.sqlalchemy import Vector
+from pgvector.sqlalchemy import SPARSEVEC, Vector
 from sqlalchemy import Computed, DateTime, Engine, ForeignKey, Index, Text, UniqueConstraint, create_engine
 from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR
 from sqlalchemy.exc import OperationalError
@@ -19,6 +19,10 @@ from alexandria_core.models import DOC_TYPES, DocumentMetadata
 # Baked into the schema. Changing either means a new column or table and a full re-index.
 EMBEDDING_DIMENSION = 1024
 TS_CONFIG = "simple"
+# The vocabulary size of BGE-M3's tokenizer (XLM-RoBERTa), which its sparse weights index.
+SPARSE_DIMENSION = 250002
+# pgvector's HNSW index takes sparse vectors with at most this many non-zero weights; embedders keep the largest.
+MAX_SPARSE_NONZERO = 1000
 
 log = logging.getLogger(__name__)
 
@@ -72,7 +76,7 @@ class PageRow(Base):
 
 
 class ChunkRow(Base):
-    """One chunk with its embedding and a generated tsvector for full-text search."""
+    """One chunk with its embedding, its sparse weights if any, and a generated tsvector for full-text search."""
 
     __tablename__ = "chunks"
     __table_args__ = (
@@ -83,6 +87,12 @@ class ChunkRow(Base):
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
         Index("chunks_tsv_gin", "tsv", postgresql_using="gin"),
+        Index(
+            "chunks_sparse_hnsw",
+            "sparse",
+            postgresql_using="hnsw",
+            postgresql_ops={"sparse": "sparsevec_ip_ops"},
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -94,6 +104,8 @@ class ChunkRow(Base):
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSION))
     model_name: Mapped[str] = mapped_column(Text)
     tsv: Mapped[str] = mapped_column(TSVECTOR, Computed(f"to_tsvector('{TS_CONFIG}', text)", persisted=True))
+    # Learned sparse weights; NULL for models without a sparse head and for chunks embedded before they were stored.
+    sparse: Mapped[object | None] = mapped_column(SPARSEVEC(SPARSE_DIMENSION), nullable=True)
 
 
 class SyncStateRow(Base):

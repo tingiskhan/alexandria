@@ -120,3 +120,15 @@ class FakeOriginals:
     def download(self, file_id: str) -> bytes:
         self.downloads.append(file_id)
         return self.files[file_id]
+
+
+class FakeSparseEmbedder(FakeEmbedder):
+    """Also gives the query one sparse weight, keyed by its length."""
+
+    sparse_dimension = 100
+
+    def embed_documents_sparse(self, texts: Sequence[str]) -> list[tuple[list[float], dict[int, float]]]:
+        return [self.embed_query_sparse(t) for t in texts]
+
+    def embed_query_sparse(self, text: str) -> tuple[list[float], dict[int, float]]:
+        return self.embed_query(text), {len(text): 0.5}

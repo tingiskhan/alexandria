@@ -1,4 +1,5 @@
 from dataclasses import replace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from sqlalchemy import Engine, func, select, update
@@ -16,6 +17,9 @@ from alexandria_core.models import (
     Page,
 )
 from alexandria_core.store import PgStore
+
+if TYPE_CHECKING:
+    from pgvector import SparseVector
 
 pytestmark = pytest.mark.integration
 
@@ -62,6 +66,17 @@ def test_upsert_replaces_pages_and_chunks(store: PgStore, engine: Engine) -> Non
     assert store.content_hash("id:1") == "h2"
     [summary] = store.list_documents()
     assert summary.page_count == 2
+
+
+def test_sparse_weights_are_stored_and_absent_ones_are_null(store: PgStore, engine: Engine) -> None:
+    dense, sparse = make_chunks(["dense only", "with sparse"])
+    store.upsert_document(make_doc(), [dense, replace(sparse, sparse={3: 0.5, 250001: 1.25})])
+
+    with Session(engine) as session:
+        rows = session.execute(select(ChunkRow.text, ChunkRow.sparse).order_by(ChunkRow.text)).all()
+    assert rows[0] == ("dense only", None)
+    stored = cast("SparseVector", rows[1][1])
+    assert dict(zip(stored.indices(), stored.values(), strict=True)) == {3: 0.5, 250001: 1.25}
 
 
 def test_delete_cascades(store: PgStore, engine: Engine) -> None:

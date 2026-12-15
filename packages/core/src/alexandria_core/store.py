@@ -4,11 +4,13 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
+from pgvector import SparseVector
 from sqlalchemy import ColumnElement, Engine, delete, insert, or_, select, text, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from alexandria_core.db import (
+    SPARSE_DIMENSION,
     ChunkRow,
     DocumentRow,
     PageRow,
@@ -78,6 +80,7 @@ class PgStore:
                             "text": c.chunk.text,
                             "embedding": c.embedding,
                             "model_name": c.model_name,
+                            "sparse": SparseVector(c.sparse, SPARSE_DIMENSION) if c.sparse else None,
                         }
                         for c in chunks
                     ],
