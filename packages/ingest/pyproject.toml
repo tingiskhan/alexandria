@@ -11,7 +11,7 @@ dependencies = [
     "alexandria-sources",
     "beautifulsoup4>=4.13",  # web pages: main content and metadata
     "dropbox>=12.2.5",  # the auth command's OAuth flow
-    "docling>=2.157.0",
+    "docling>=2.158.0",
     "typer>=0.27.3",
     "dukpy>=0.6",
     "httpx>=0.28",  # web pages: fetching
