@@ -138,9 +138,18 @@ Stored Markdown has one maths convention: inline `\(...\)`, display `$$...$$`, w
 
 `make_embedder` also looks for the model's sparse head (`sparse_linear.pt`, which BGE-M3 ships) at the same revision. If it is there, it returns a `SparseHeadEmbedder`, which gets dense and sparse output from one forward pass: each token's weight is `relu(W·h + b)` over its last hidden state, a token that repeats keeps its highest weight, special tokens are dropped, and at most 1,000 weights are kept (pgvector's HNSW limit for `sparsevec`). The model learned these weights, so filler words like "how" or "the" get almost none and no stopword list is needed. Weights are keyed by tokenizer id, so the column's dimension is BGE-M3's vocabulary size (250,002); `check_dimensions` refuses a model whose vocabulary differs. A model without a sparse head gives dense vectors only, and search then falls back to vector plus full-text. Offline (`HF_HUB_OFFLINE=1`), the cache must say either way: if the hub can't be reached and the cache has neither the head nor a record that the model lacks one, the embedder refuses to start rather than silently drop the sparse list.
 
+### Web pages
+
+`alexandria_ingest.web` adds one public web page by URL (`add-url` flow and `alexandria-workflows add-url`). It is not a `FileSource`: there is nothing to list, and a page is added on request, not synced. `prepare_web_page` fetches with httpx (redirects followed, an identifying user agent, HTML only, 20 MB cap), keeps the main content with BeautifulSoup (the first `<article>`, else `<main>`, else the body; navigation, headers, footers, forms and elements whose class or id names comments, sharing, sidebars and the like are dropped, unless they hold most of the text), reads metadata from the page's tags, and hands the result to the Docling extractor as an HTML file. From there it is `index_document`, the same duplicate check, chunking and embedding as for a file, and `store_document`.
+
+- `source_id` is the canonical URL (`<link rel=canonical>` on the same site, else the URL after redirects, without the fragment). No file source reports such an id, so a sync never deletes a web page, and `delete_document` of a URL deletes only that page, never the pages "below" it. `alexandria-ingest remove-url` removes one.
+- `content_hash` is a SHA-256 of the extracted main content, not of the response, which changes with every request on most sites. Adding a page again is a no-op unless the article changed.
+- A fetch that fails raises and stores nothing, so an existing snapshot is kept; it is not recorded as failed. A web page can still become failed when it was a duplicate whose original went away (see [Duplicates](#duplicates)): the sync retries failed rows, and `process_change` fetches a web page's URL again instead of asking the file source.
+- `get_page_images` doesn't apply: the path has no file extension, so the tool says page images are only for PDFs and images.
+
 ### Orchestration
 
-`alexandria-workflows` serves two Prefect deployments, `sync` and `reindex`, without schedules: runs are started from the Prefect UI, the CLI, or an automation. Each deployment allows one run at a time, because overlapping syncs would compete for the GPU and race on the cursor.
+`alexandria-workflows` serves three Prefect deployments, `sync`, `reindex` and `add-url`, without schedules: runs are started from the Prefect UI, the CLI, or an automation. Each deployment allows one run at a time, because overlapping syncs would compete for the GPU and race on the cursor.
 
 The listing and each file's three steps are separate Prefect tasks with their own retries. Results stay in memory between tasks and are never persisted. Files are processed one at a time, because the GPU holds one Docling and embedding workload at a time.
 

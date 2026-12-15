@@ -1,12 +1,15 @@
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any, cast
 
+import httpx
 import pytest
 import typer
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.schedules import IntervalSchedule
 from prefect.testing.utilities import prefect_test_harness
+from typer.testing import CliRunner
 
 from alexandria_core.db import EMBEDDING_DIMENSION
 from alexandria_core.models import Document, EmbeddedChunk, FileChange
@@ -14,6 +17,7 @@ from alexandria_ingest import extract
 from alexandria_ingest.extract import FormatRouter
 from alexandria_ingest.metadata import MetadataReader
 from alexandria_ingest.transcript import TranscriptExtractor
+from alexandria_ingest.web import WebPageError
 from alexandria_sources import ConfiguredSource
 from alexandria_workflows import flows
 
@@ -205,23 +209,23 @@ def serve(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return served
 
 
-def test_serve_runs_both_deployments_one_run_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_serve_runs_every_deployment_one_run_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ALEXANDRIA_SYNC_INTERVAL", raising=False)
 
     served = serve(monkeypatch)
 
-    assert [d.name for d in served] == ["sync", "reindex"]
+    assert [d.name for d in served] == ["sync", "reindex", "add-url"]
     assert all(d.schedules == [] for d in served)
     assert all(d.concurrency_limit == 1 for d in served)
 
 
-def test_an_interval_schedules_sync_but_not_reindex(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_interval_schedules_only_sync(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ALEXANDRIA_SYNC_INTERVAL", "30m")
 
-    sync, reindex = serve(monkeypatch)
+    sync, reindex, add_url = serve(monkeypatch)
 
     assert [s.schedule.interval for s in sync.schedules] == [timedelta(minutes=30)]
-    assert reindex.schedules == []
+    assert reindex.schedules == add_url.schedules == []
 
 
 def test_deploy_registers_both_deployments_on_a_new_process_pool(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,3 +255,74 @@ def test_deploy_fails_when_a_deployment_is_not_created(monkeypatch: pytest.Monke
 
     with pytest.raises(typer.Exit):
         flows.deploy_command(work_pool="alexandria-test")
+
+
+WEB_URL = "https://example.org/notes"
+WEB_HTML = "<html><body><nav>Menu</nav><article><h1>Notes</h1><p>Ensembles win.</p></article></body></html>"
+
+
+def serve_page(pipeline: flows.Pipeline, monkeypatch: pytest.MonkeyPatch, status: int = 200) -> list[str]:
+    """Answer requests from the flows' web client with WEB_HTML at WEB_URL; returns the URLs requested."""
+    requested: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if str(request.url) != WEB_URL:
+            return httpx.Response(404)
+        return httpx.Response(status, headers={"content-type": "text/html"}, content=WEB_HTML)
+
+    with_web = replace(pipeline, web_client=httpx.Client(transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr(flows, "build_pipeline", lambda: with_web)
+    monkeypatch.setattr(flows.prepare_web_page_task, "retries", 0)
+    return requested
+
+
+def test_add_url_flow_stores_the_page_once(pipeline: flows.Pipeline, monkeypatch: pytest.MonkeyPatch) -> None:
+    serve_page(pipeline, monkeypatch)
+
+    assert flows.add_url_flow(WEB_URL) == "ingested"
+    assert flows.add_url_flow(WEB_URL) == "unchanged"
+
+    [document] = pipeline.store.list_documents()
+    assert (document.source_id, document.path, document.metadata.doc_type) == (WEB_URL, "/web/example.org/notes", "web")
+    [page] = pipeline.store.get_pages(document.id, 1, 1)
+    assert "Ensembles win." in page.markdown
+    assert "Menu" not in page.markdown
+
+
+def test_add_url_flow_failure_keeps_the_stored_snapshot(
+    pipeline: flows.Pipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve_page(pipeline, monkeypatch)
+    flows.add_url_flow(WEB_URL)
+    serve_page(pipeline, monkeypatch, status=503)
+
+    with pytest.raises(WebPageError, match="HTTP 503"):
+        flows.add_url_flow(WEB_URL)
+
+    assert pipeline.store.failed_documents() == []
+    assert [d.source_id for d in pipeline.store.list_documents()] == [WEB_URL]
+
+
+def test_a_failed_web_page_is_fetched_again_by_sync(pipeline: flows.Pipeline, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A web page released as a duplicate is recorded as failed; the sync fetches it, not the file source."""
+    requested = serve_page(pipeline, monkeypatch)
+    pipeline.store.mark_failed(FileChange(source_id=WEB_URL, path="/web/example.org/notes", content_hash="old"), "x")
+    cast("FakeFileSource", pipeline.source).batches = []
+
+    assert flows.sync_flow() == 0
+
+    assert requested == [WEB_URL]
+    assert cast("FakeFileSource", pipeline.source).downloads == []
+    assert pipeline.store.failed_documents() == []
+
+
+def test_add_url_command_reports_a_page_that_cannot_be_fetched(
+    pipeline: flows.Pipeline, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve_page(pipeline, monkeypatch)
+
+    result = CliRunner().invoke(flows.app, ["add-url", "https://example.org/missing"])
+
+    assert result.exit_code == 1
+    assert "HTTP 404" in result.output

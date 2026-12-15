@@ -11,7 +11,7 @@ A read-only [MCP](https://modelcontextprotocol.io) server that lets an LLM agent
 | `get_pages` | `document_id`, `first_page`, `last_page` (at most 20 pages) | The full Markdown of those pages; a transcript's pages are blocks of time, each starting with its time range |
 | `get_page_images` (only with `ALEXANDRIA_MCP_PAGE_IMAGES=true`) | `document_id`, `first_page`, `last_page` (at most 5 pages) | Each page of a PDF or image file as a PNG (1500 px on the long side) after a `[doc 12] — p. 3` line, rendered from the original in the source |
 
-The filters work the same in both tools and are applied in SQL: `path_prefix` is a case-insensitive path prefix (one folder, e.g. `/reports/2025`), `doc_type` one of `paper`, `book`, `policy`, `transcript`, `other`, and `year_from` / `year_to` an inclusive range that leaves out documents with an unknown year. All filters given must match. A filtered search still returns `limit` hits when that many match.
+The filters work the same in both tools and are applied in SQL: `path_prefix` is a case-insensitive path prefix (one folder, e.g. `/reports/2025`), `doc_type` one of `paper`, `book`, `policy`, `transcript`, `web`, `other`, and `year_from` / `year_to` an inclusive range that leaves out documents with an unknown year. All filters given must match. A filtered search still returns `limit` hits when that many match.
 
 All tools are annotated read-only. Output is plain text rather than JSON, which is easier for a model to read, and every response is capped at 40,000 characters so one call can't flood the agent's context. The tool docstrings are the prompts the agent sees, so edit them with care.
 

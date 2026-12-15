@@ -345,3 +345,12 @@ def test_reupserting_copies_from_before_digests_makes_one_a_duplicate(store: PgS
     assert documents["/copies/b.pdf"].duplicate_of is None
     assert documents["/papers/a.pdf"].duplicate_of == documents["/copies/b.pdf"].id
     assert count(engine, ChunkRow) == 1
+
+
+def test_deleting_a_web_page_leaves_the_pages_below_its_url(store: PgStore) -> None:
+    for source_id in ["https://example.org/blog", "https://example.org/blog/post", "/blog/a.pdf"]:
+        store.upsert_document(make_doc(source_id=source_id), [])
+
+    store.delete_document("https://example.org/blog")
+
+    assert sorted(d.source_id for d in store.list_documents()) == ["/blog/a.pdf", "https://example.org/blog/post"]

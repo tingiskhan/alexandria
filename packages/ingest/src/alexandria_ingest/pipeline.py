@@ -128,8 +128,20 @@ def prepare_file(
         content_hash=change.content_hash or "",
         pages=tuple(pages),
     )
+    return index_document(document, embedder=embedder, store=store, max_tokens=max_tokens, boilerplate=boilerplate)
+
+
+def index_document(
+    document: Document,
+    *,
+    embedder: Embedder,
+    store: DocumentStore,
+    max_tokens: int,
+    boilerplate: BoilerplateRules | None = None,
+) -> IndexedDocument:
+    """Embed an extracted document, unless it has the same text as one already searchable. Writes nothing."""
     if (original := store.original_of(document)) is not None:
-        log.info("%s has the same content as document %d; not embedding it", change.path, original)
+        log.info("%s has the same content as document %d; not embedding it", document.path, original)
         return IndexedDocument(document, (), duplicate_of=original)
     return embed_document(document, embedder=embedder, max_tokens=max_tokens, boilerplate=boilerplate)
 

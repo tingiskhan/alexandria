@@ -140,7 +140,7 @@ class DocumentStore(Protocol):
         ...
 
     def delete_document(self, source_id: str) -> None:
-        """Delete a document, or every document below `source_id` when it is a deleted folder.
+        """Delete a document, or every document below `source_id` when it is a deleted folder (never for a web page).
 
         Duplicates of a deleted document are released: recorded as failed, so the next sync ingests them again and
         one of them becomes searchable.

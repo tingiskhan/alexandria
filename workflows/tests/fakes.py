@@ -17,6 +17,7 @@ from alexandria_core.models import (
     SearchHit,
     SearchQuery,
     content_digest,
+    is_web_page,
 )
 
 
@@ -119,7 +120,7 @@ class InMemoryStore:
 
     def delete_document(self, source_id: str) -> None:
         prefix = source_id.rstrip("/") + "/"
-        deleted = [k for k in self.documents if k == source_id or k.startswith(prefix)]
+        deleted = [k for k in self.documents if k == source_id or (not is_web_page(source_id) and k.startswith(prefix))]
         deleted_ids = {self.documents[k].id for k in deleted}
         for key in deleted:
             del self.documents[key]

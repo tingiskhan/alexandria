@@ -139,7 +139,7 @@ Secrets are `SecretStr`, so they never appear in logs or reprs. An empty value (
 | `ALEXANDRIA_EXTRACT_TRANSCRIPT_BLOCK_MINUTES` | `ExtractSettings` | no (`5`) | workflows | Minutes of a transcript per page; see [Transcripts](#transcripts) |
 | `ALEXANDRIA_METADATA_CROSSREF` | `MetadataSettings` (ingest) | no (`true`) | workflows, `backfill-metadata` | Look up a DOI found on a document's first page on Crossref and prefer its title, authors and year; `false` keeps ingest offline |
 | `ALEXANDRIA_METADATA_CROSSREF_MAILTO` | `MetadataSettings` | no | workflows, `backfill-metadata` | A contact email sent to Crossref, which gets its faster "polite" service |
-| `ALEXANDRIA_METADATA_DOC_TYPES` | `MetadataSettings` | no (`papers=paper,books=book,policies=policy,transcripts=transcript`) | workflows, `backfill-metadata` | Document type per folder, comma-separated `folder=type`; types are `paper`, `book`, `policy`, `transcript`, `other`; see [Document metadata](#document-metadata) |
+| `ALEXANDRIA_METADATA_DOC_TYPES` | `MetadataSettings` | no (`papers=paper,books=book,policies=policy,transcripts=transcript`) | workflows, `backfill-metadata` | Document type per folder, comma-separated `folder=type`; types are `paper`, `book`, `policy`, `transcript`, `web`, `other`; see [Document metadata](#document-metadata) |
 | `ALEXANDRIA_SYNC_INTERVAL` | `WorkflowSettings` (workflows) | no (none) | workflows | Run `sync` this often: seconds, `30m`, `1h`, `1d` or ISO 8601 (`PT1H`); unset means runs only start by hand |
 | `ALEXANDRIA_MCP_HOST` | `McpSettings` (mcp) | no (`127.0.0.1`) | MCP | Where `--transport streamable-http` listens; the Docker image's compose file sets `0.0.0.0` inside the container |
 | `ALEXANDRIA_MCP_PORT` | `McpSettings` | no (`8000`) | MCP | |
@@ -272,12 +272,25 @@ export PREFECT_LOGGING_EXTRA_LOGGERS=alexandria_ingest,alexandria_sources     # 
 uv run --extra cu128 alexandria-workflows serve
 ```
 
-This serves two deployments, `sync/sync` and `reindex/reindex`, from that process. To run them on a Prefect worker instead, register them once with `uv run alexandria-workflows deploy` (on the work pool `alexandria`, created if missing; `--work-pool` picks another) and start a worker where the work happens: `uv run --extra cu128 prefect worker start --pool alexandria`. With `ALEXANDRIA_SYNC_INTERVAL` set, `sync` runs on that interval; otherwise, and always for `reindex`, start a run from the Prefect UI, with `uv run --extra cu128 prefect deployment run sync/sync`, or from a Prefect automation or webhook. Each deployment runs one flow run at a time; a run started while another is going waits for it to finish.
+This serves three deployments, `sync/sync`, `reindex/reindex` and `add-url/add-url`, from that process. To run them on a Prefect worker instead, register them once with `uv run alexandria-workflows deploy` (on the work pool `alexandria`, created if missing; `--work-pool` picks another) and start a worker where the work happens: `uv run --extra cu128 prefect worker start --pool alexandria`. With `ALEXANDRIA_SYNC_INTERVAL` set, `sync` runs on that interval; otherwise, and always for `reindex` and `add-url`, start a run from the Prefect UI, with `uv run --extra cu128 prefect deployment run sync/sync`, or from a Prefect automation or webhook. Each deployment runs one flow run at a time; a run started while another is going waits for it to finish.
 
 - `sync` ingests what changed in the source since the last run, plus files that failed before. The first run creates the database tables.
 - `reindex` re-chunks and re-embeds every stored document from its stored pages, without touching the source. Run it after changing the embedding model or the chunk size.
+- `add-url` adds one web page, given as the run's `url` parameter; see [Web pages](#web-pages).
 
 Within a run, the listing and each file's steps (triage, prepare, store) are separate Prefect tasks with their own retries, so a short outage of the source or Postgres only retries the step that hit it. A file that still fails after its retries is recorded with `status = failed` and retried on the next run. See [alexandria-workflows](workflows/README.md) for details.
+
+### Web pages
+
+Public web pages, such as blog posts and articles, can be added one at a time by URL, without saving them into the source first:
+
+```bash
+uv run --extra cu128 alexandria-workflows add-url https://example.com/2023/04/03/some-article/
+```
+
+or with a run of the `add-url` deployment from the Prefect UI (`prefect deployment run add-url/add-url -p url=…`). The page is fetched once and stored as a snapshot: only its main content (the `<article>`, else `<main>`, without menus, headers, footers, share buttons and comments), extracted by Docling like an HTML file from the source. It gets the type `web` and the path `/web/<host>/<url path>`, so `list_documents` and `search` can filter on either. Its title, authors and year come from the page's own tags (`og:title`, `author`, `article:published_time`, JSON-LD, microdata), else its heading, and the year else from a date in the URL.
+
+Adding the same page again fetches it and replaces the snapshot only if the article changed. A sync never touches web pages, and nothing refreshes them on its own; remove one with `uv run alexandria-ingest remove-url <url>`. A page that can't be fetched (an error status, a login or paywall, not HTML) fails the run and leaves an existing snapshot as it is; save such a page as `.html` into the source instead. Pages that only render with JavaScript come out empty or partial.
 
 ## MCP server
 

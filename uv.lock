@@ -205,9 +205,11 @@ dependencies = [
     { name = "alexandria-core" },
     { name = "alexandria-embed" },
     { name = "alexandria-sources" },
+    { name = "beautifulsoup4" },
     { name = "docling" },
     { name = "dropbox" },
     { name = "dukpy" },
+    { name = "httpx" },
     { name = "typer" },
 ]
 
@@ -216,9 +218,11 @@ requires-dist = [
     { name = "alexandria-core", editable = "packages/core" },
     { name = "alexandria-embed", editable = "packages/embed" },
     { name = "alexandria-sources", editable = "packages/sources" },
+    { name = "beautifulsoup4", specifier = ">=4.13" },
     { name = "docling", specifier = ">=2.157.0" },
     { name = "dropbox", specifier = ">=12.2.5" },
     { name = "dukpy", specifier = ">=0.6" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "typer", specifier = ">=0.27.3" },
 ]
 

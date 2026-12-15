@@ -246,3 +246,27 @@ def test_duplicates_reports_missing_settings() -> None:
 
     assert result.exit_code == 2
     assert "Configuration is incomplete" in result.output
+
+
+def web_page(url: str, path: str) -> Document:
+    return Document(url, path, DocumentMetadata(title="Notes", doc_type="web"), "h", (Page(1, "x"),))
+
+
+def test_remove_url_removes_the_page_by_stored_or_added_url(library: tuple[InMemoryStore, list[object]]) -> None:
+    store, _ = library
+    store.upsert_document(web_page("https://example.org/notes/", "/web/example.org/notes"), [])
+    store.upsert_document(web_page("https://example.org/notes/more", "/web/example.org/notes/more"), [])
+
+    # Added without the trailing slash the canonical URL has: found by path.
+    result = CliRunner().invoke(cli.app, ["remove-url", "https://example.org/notes"])
+
+    assert result.exit_code == 0, result.output
+    assert "Removed" in result.stdout
+    assert sorted(store.documents) == ["https://example.org/notes/more", "n", "p"]
+
+
+def test_remove_url_reports_an_unknown_page(library: tuple[InMemoryStore, list[object]]) -> None:
+    result = CliRunner().invoke(cli.app, ["remove-url", "https://example.org/nothing"])
+
+    assert result.exit_code == 1
+    assert "No web page" in result.stderr

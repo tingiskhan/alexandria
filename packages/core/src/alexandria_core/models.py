@@ -6,8 +6,19 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, get_args
 
-DocType = Literal["paper", "book", "policy", "transcript", "other"]
-"""What kind of document it is. Set per folder (`ALEXANDRIA_METADATA_DOC_TYPES`); "other" when nothing says."""
+DocType = Literal["paper", "book", "policy", "transcript", "web", "other"]
+"""What kind of document it is. Set per folder (`ALEXANDRIA_METADATA_DOC_TYPES`); "other" when nothing says.
+
+"web" is a page added by URL (`alexandria-workflows add-url`), whatever folder its path is in."""
+
+WEB_SCHEMES = ("http://", "https://")
+"""The `source_id` of a web page added by URL is the URL itself. No file source reports such ids."""
+
+
+def is_web_page(source_id: str) -> bool:
+    """Whether `source_id` is a web page added by URL rather than a file in the source."""
+    return source_id.startswith(WEB_SCHEMES)
+
 
 DOC_TYPES: tuple[DocType, ...] = get_args(DocType)
 
