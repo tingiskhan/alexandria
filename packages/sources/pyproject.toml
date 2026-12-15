@@ -8,7 +8,7 @@ requires-python = ">=3.13"
 dependencies = [
     "alexandria-core",
     "azure-identity>=1.25",
-    "boto3>=1.40",
+    "boto3>=1.44.23",
     "dropbox>=12.2.5",
     "httpx>=0.28",
     "pydantic-settings>=2.16.4",
